@@ -64,6 +64,10 @@ public class IdentityClient {
         if (staffId != null && !staffId.isBlank()) body.put("staffId", staffId.trim());
         return call("POST", school(tenantId, "/people/" + URLEncoder.encode(personId, StandardCharsets.UTF_8) + "/group"), body);
     }
+    public JsonNode setPersonAccessUntil(long tenantId, String personId, java.time.LocalDate accessUntil, String decidedBy) {
+        return call("PATCH", school(tenantId, "/people/" + URLEncoder.encode(personId, StandardCharsets.UTF_8) + "/access-until"),
+                Map.of("accessUntil", accessUntil.toString(), "decidedBy", decidedBy));
+    }
     public JsonNode visitorPasses(long tenantId, int page) { return call("GET", school(tenantId, "/visitor-passes?page=" + page + "&size=50"), null); }
     public JsonNode staffExceptions(long tenantId, String status) {
         return call("GET", school(tenantId, "/staff-exceptions" + (status == null ? "" : "?status=" + URLEncoder.encode(status, StandardCharsets.UTF_8))), null);

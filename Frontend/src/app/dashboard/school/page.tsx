@@ -157,6 +157,13 @@ function toggleSiteToken(raw: string, token: string): string {
   return next.join(", ");
 }
 
+/** "2028-11-30" → "30 Nov 2028", read as a calendar day so no timezone can shift it. */
+function schoolDate(day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  if (!y || !m || !d) return day;
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
 function formatCapMb(mb: number | null | undefined) {
   if (!mb || mb <= 0) return "Unlimited data";
   return mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString()} MB`;
@@ -1464,6 +1471,8 @@ function PeopleDirectoryCard() {
   const [page, setPage] = useState(0);
   const [moving, setMoving] = useState<Person | null>(null);
   const [staffId, setStaffId] = useState("");
+  const [dating, setDating] = useState<Person | null>(null);
+  const [until, setUntil] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => { setQ(search.trim()); setPage(0); }, 300);
@@ -1489,11 +1498,26 @@ function PeopleDirectoryCard() {
     }
   };
 
+  const saveUntil = async (person: Person) => {
+    setBusy(true);
+    try {
+      await api.patch(`/api/school/people/${encodeURIComponent(person.id)}/access-until`, { accessUntil: until });
+      toast("success", `${person.fullName}'s access now ends on ${schoolDate(until)}.`);
+      setDating(null);
+      setUntil("");
+      people.load();
+    } catch (err) {
+      toast("error", message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const rows = people.data?.content ?? [];
   return (
     <Card
       title="People"
-      description="Every student and staff member registered at this school. If IT placed someone in the wrong group, fix it here — moving a person to Staff gives them free internet automatically."
+      description="Every student and staff member registered at this school. If IT placed someone in the wrong group or typed the wrong end date, fix it here — moving a person to Staff gives them free internet automatically."
       bodyClassName=""
     >
       <div className="border-b border-[var(--border)] p-4">
@@ -1548,11 +1572,40 @@ function PeopleDirectoryCard() {
             ),
           },
           {
+            label: "Access ends",
+            render: (p) => <span className="whitespace-nowrap text-xs">{p.accessUntil ? schoolDate(p.accessUntil) : "—"}</span>,
+          },
+          {
             label: "",
             className: "text-right",
             render: (p) => {
               const isStaff = p.category === "STAFF" || p.groupCode === "staff";
               const hasStaffId = p.identifiers.some((i) => i.type === "STAFF");
+              if (dating?.id === p.id) {
+                return (
+                  <div className="flex flex-col items-end gap-2">
+                    <label className="w-full text-left text-xs text-[var(--fg-muted)]">
+                      New end date for {p.fullName}
+                      <input
+                        type="date"
+                        className={field}
+                        value={until}
+                        onChange={(e) => setUntil(e.target.value)}
+                        aria-label={`New end date for ${p.fullName}`}
+                      />
+                    </label>
+                    {isStaff && <p className="text-xs text-[var(--fg-muted)]">Staff access lasts at most one year.</p>}
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busy || !until} onClick={() => saveUntil(p)} className={button}>
+                        Save date
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => { setDating(null); setUntil(""); }} className={buttonGhost}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
               if (moving?.id === p.id) {
                 return (
                   <div className="flex flex-col items-end gap-2">
@@ -1578,14 +1631,21 @@ function PeopleDirectoryCard() {
                   </div>
                 );
               }
-              return isStaff ? (
-                <button type="button" disabled={busy} onClick={() => move(p, "student")} className={buttonGhost}>
-                  Move to students
-                </button>
-              ) : (
-                <button type="button" disabled={busy} onClick={() => { setMoving(p); setStaffId(""); }} className={buttonGhost}>
-                  Move to staff
-                </button>
+              return (
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button type="button" disabled={busy} onClick={() => { setMoving(null); setDating(p); setUntil(p.accessUntil ?? ""); }} className={buttonGhost}>
+                    Change end date
+                  </button>
+                  {isStaff ? (
+                    <button type="button" disabled={busy} onClick={() => move(p, "student")} className={buttonGhost}>
+                      Move to students
+                    </button>
+                  ) : (
+                    <button type="button" disabled={busy} onClick={() => { setDating(null); setMoving(p); setStaffId(""); }} className={buttonGhost}>
+                      Move to staff
+                    </button>
+                  )}
+                </div>
               );
             },
           },
