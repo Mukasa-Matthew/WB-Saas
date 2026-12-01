@@ -148,4 +148,17 @@ public class SchoolController {
         var tenant = schools.school(principal.getTenantId());
         return identity.setPersonGroup(tenant.getId(), id, body.groupCode(), body.staffId(), principal.getName() + " (" + principal.getUsername() + ")");
     }
+
+    /**
+     * Changes when a person's access ends — e.g. a course end typed as the wrong year — without waiting for the
+     * school's IT person. The identity system applies the same rules as an IT edit and records who did it.
+     */
+    public record PersonAccessUntil(@NotNull java.time.LocalDate accessUntil) {}
+
+    @PatchMapping("/people/{id}/access-until")
+    public JsonNode setPersonAccessUntil(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable String id,
+            @Valid @RequestBody PersonAccessUntil body) {
+        var tenant = schools.school(principal.getTenantId());
+        return identity.setPersonAccessUntil(tenant.getId(), id, body.accessUntil(), principal.getName() + " (" + principal.getUsername() + ")");
+    }
 }
