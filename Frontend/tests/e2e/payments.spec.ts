@@ -9,6 +9,18 @@ const REPORT = {
 };
 
 test.describe("Payments", () => {
+  test("the customer lookup comes first, above the totals and the payments list", async ({ page, api }) => {
+    api.on("GET", "/api/finance/payments/report", REPORT);
+    await page.goto("/dashboard/payments");
+
+    const lookup = page.getByPlaceholder("Phone number, e.g. 0772 123456");
+    await expect(lookup).toBeVisible();
+    await expect(page.getByText("UGX 186,500")).toBeVisible();
+    const lookupTop = (await lookup.boundingBox())!.y;
+    expect(lookupTop).toBeLessThan((await page.getByText("Collected", { exact: true }).boundingBox())!.y);
+    expect(lookupTop).toBeLessThan((await page.getByText("TX1").boundingBox())!.y);
+  });
+
   test("loads the last 7 days in Kampala time and shows server totals", async ({ page, api }) => {
     api.on("GET", "/api/finance/payments/report", REPORT);
     await page.goto("/dashboard/payments");
