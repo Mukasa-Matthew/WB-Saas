@@ -80,6 +80,9 @@ export default function PaymentsPage() {
         </div>}
       />
 
+      {/* First on the page: when a customer says "I paid", owners look them up straight away. */}
+      <Suspense><PaymentLookup money={money} /></Suspense>
+
       {/* Date range */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <FilterTabs value={rangeKey} onChange={(k) => pickRange(k as RangeKey)}
@@ -138,8 +141,6 @@ export default function PaymentsPage() {
         />
         {data && <Pager page={data.page} totalPages={data.totalPages} totalElements={data.totalElements} onPage={setPage} busy={report.refreshing} />}
       </section>
-
-      <Suspense><PaymentLookup money={money} /></Suspense>
     </div>
   );
 }
