@@ -89,6 +89,8 @@ public class SecurityConfig {
                 // to /error and gets a misleading 401 instead of the real status.
                 .requestMatchers("/error").permitAll()
                 .requestMatchers("/api/admin/**").hasAuthority("ROLE_SUPERADMIN")
+                // Ask AirPairy answers about the signed-in business; the platform admin has none.
+                .requestMatchers("/api/assistant/**").hasAuthority("ROLE_ADMIN")
                 .requestMatchers("/api/vouchers/**", "/api/routers/**", "/api/packages/**").authenticated()
                 .anyRequest().authenticated()
             )
