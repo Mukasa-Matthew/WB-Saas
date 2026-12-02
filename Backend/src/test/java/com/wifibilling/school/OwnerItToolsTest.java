@@ -83,6 +83,46 @@ class OwnerItToolsTest {
     }
 
     @Test
+    void addsAPersonAndHandsBackTheirFirstPin() throws Exception {
+        var c = controller(201, "{\"person\":{\"id\":\"p9\"},\"pin\":\"5173\"}");
+        var result = c.addPerson(owner, new SchoolController.NewPerson(" Nakato Aisha ", "student", " SNAHP/2026/044 ", "0772000134", java.time.LocalDate.of(2029, 11, 30)));
+        assertThat(result.path("pin").asString()).isEqualTo("5173");
+        assertThat(request.get())
+                .startsWith("POST /api/platform/schools/11/people ")
+                .contains("\"fullName\":\"Nakato Aisha\"", "\"groupCode\":\"student\"", "\"number\":\"SNAHP/2026/044\"",
+                        "\"accessUntil\":\"2029-11-30\"", "\"phone\":\"0772000134\"")
+                .contains(BY);
+    }
+
+    @Test
+    void staffNeedNoEndDateOrPhone() throws Exception {
+        var c = controller(201, "{}");
+        c.addPerson(owner, new SchoolController.NewPerson("Mr Okello", "staff", "ST/02", null, null));
+        assertThat(request.get()).doesNotContain("accessUntil").doesNotContain("\"phone\"");
+    }
+
+    @Test
+    void editsANameAndPhone() throws Exception {
+        var c = controller(200, "{\"person\":{\"fullName\":\"Nakato Aisha B.\"}}");
+        c.editPerson(owner, "p1", new SchoolController.PersonDetails(" Nakato Aisha B. ", ""));
+        assertThat(request.get())
+                .startsWith("PATCH /api/platform/schools/11/people/p1/details ")
+                .contains("\"fullName\":\"Nakato Aisha B.\"", "\"phone\":\"\"")
+                .contains(BY);
+    }
+
+    @Test
+    void issuesAndRevokesVisitorPasses() throws Exception {
+        var c = controller(201, "{\"pass\":{\"id\":\"5f0c1d4e-1a2b-4c3d-8e9f-001122334455\"},\"code\":\"K7Q2-M9XA\"}");
+        var issued = c.issueVisitorPass(owner, new SchoolController.NewVisitorPass("Guest Speaker", "0700136136", "Career day", "HOURS", 6));
+        assertThat(issued.path("code").asString()).isEqualTo("K7Q2-M9XA");
+        assertThat(request.get()).startsWith("POST /api/platform/schools/11/visitor-passes ")
+                .contains("\"durationUnit\":\"HOURS\"", "\"duration\":6", "\"reason\":\"Career day\"").contains(BY);
+        c.revokeVisitorPass(owner, java.util.UUID.fromString("5f0c1d4e-1a2b-4c3d-8e9f-001122334455"));
+        assertThat(request.get()).startsWith("POST /api/platform/schools/11/visitor-passes/5f0c1d4e-1a2b-4c3d-8e9f-001122334455/revoke ").contains(BY);
+    }
+
+    @Test
     void personIdsAreEncodedSoTheyCannotReachAnotherPath() throws Exception {
         var c = controller(200, "{}");
         c.resetPersonPin(owner, "x/../../other");

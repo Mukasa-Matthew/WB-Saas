@@ -479,7 +479,7 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
       {options.map((o) => {
         const active = o.key === value;
         return (
-          <button key={o.key} role="radio" aria-checked={active} onClick={() => onChange(o.key)}
+          <button key={o.key} type="button" role="radio" aria-checked={active} onClick={() => onChange(o.key)}
             className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${active ? "bg-[var(--surface)] text-[var(--fg)] shadow-sm" : "text-[var(--fg-muted)] hover:text-[var(--fg)]"}`}>
             {o.label}{o.count !== undefined && <span className="num ml-1.5 text-[var(--fg-faint)]">{o.count}</span>}
           </button>
