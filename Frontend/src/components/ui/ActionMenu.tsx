@@ -101,7 +101,9 @@ export function ActionMenu({ children, ariaLabel = "Actions" }: ActionMenuProps)
             zIndex: 9999,
           }}
           className="w-52 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 shadow-[var(--shadow-overlay)] animate-in fade-in-0 zoom-in-95 text-left"
-          onClick={() => setOpen(false)}
+          // Picking an item closes the menu. The menu is portalled, so React would still bubble the
+          // click to the row that owns the trigger; stop it here so rows with their own click don't fire.
+          onClick={(e) => { e.stopPropagation(); setOpen(false); }}
         >
           {children}
         </div>,
@@ -125,10 +127,7 @@ export function ActionMenuItem({
   return (
     <button
       type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
+      onClick={() => onClick()}
       className={`flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium transition cursor-pointer ${
         danger
           ? "text-red-600 hover:bg-red-500/10"

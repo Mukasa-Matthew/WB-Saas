@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import api from "@/lib/api";
-import { CheckCircle, Copy, GraduationCap, Lock, ShieldCheck, Ticket, UserPlus, Users, WarningCircle, XCircle } from "@/components/icons";
+import { ArrowLeftRight, CalendarClock, CheckCircle, Copy, GraduationCap, IdCard, KeyRound, Lock, LockOpen, ShieldCheck, Ticket, Unplug, UserPlus, Users, WarningCircle, XCircle } from "@/components/icons";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
+import { Dialog } from "@/components/ui/Dialog";
 import {
   Badge, Card, ErrorNotice, PageContainer, PageHeader, Segmented, StatCard, Table,
   button, buttonGhost, bytes, field, hint, humanize, label, message, relativeTime, useApi, useNow,
@@ -1466,13 +1468,15 @@ function ExceptionRow({ request, now, onDecided }: { request: StaffException; no
 
 type PersonAction = "date" | "group" | "number";
 
+const STATUS_TONE: Record<string, "green" | "red" | "amber"> = { ACTIVE: "green", LOCKED: "red", EXPIRED: "red" };
+
 function PeopleDirectoryCard() {
   const toast = useToast();
   const { confirm, dialog } = useConfirmDialog();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
-  const [editing, setEditing] = useState<{ id: string; action: PersonAction } | null>(null);
+  const [editing, setEditing] = useState<{ person: Person; action: PersonAction } | null>(null);
   const [staffId, setStaffId] = useState("");
   const [until, setUntil] = useState("");
   const [number, setNumber] = useState("");
@@ -1485,22 +1489,23 @@ function PeopleDirectoryCard() {
   const people = useApi<Page<Person>>(`/api/school/people?q=${encodeURIComponent(q)}&page=${page}`);
   const path = (person: Person, suffix: string) => `/api/school/people/${encodeURIComponent(person.id)}/${suffix}`;
   const regNumber = (person: Person) => person.identifiers.find((i) => i.type === "REG")?.raw;
+  const isStaff = (person: Person) => person.category === "STAFF" || person.groupCode === "staff";
 
   const open = (person: Person, action: PersonAction) => {
-    setEditing({ id: person.id, action });
+    setEditing({ person, action });
     setStaffId("");
     setUntil(person.accessUntil ?? "");
     setNumber(regNumber(person) ?? "");
   };
-  const close = () => { setEditing(null); setStaffId(""); setUntil(""); setNumber(""); };
+  const close = () => { if (!busy) setEditing(null); };
 
-  /** Runs one owner action, then reloads the list. Errors carry the school system's own reason. */
+  /** Runs one owner action, then reloads the list. On failure the form stays open with the school system's reason. */
   const run = async (work: () => Promise<unknown>, done: string) => {
     setBusy(true);
     try {
       await work();
       toast("success", done);
-      close();
+      setEditing(null);
       people.load();
     } catch (err) {
       toast("error", message(err));
@@ -1525,6 +1530,12 @@ function PeopleDirectoryCard() {
     () => api.post(path(person, "unlock"), {}),
     `${person.fullName} is unlocked and can sign in again.`,
   );
+  const moveToStudents = (person: Person) => confirm({
+    title: `Move ${person.fullName} to Students?`,
+    body: "They lose free staff WiFi and are treated as a student from their next sign-in.",
+    confirmLabel: "Move to students",
+    onConfirm: () => move(person, "student"),
+  });
   const resetPin = (person: Person) => confirm({
     title: `Give ${person.fullName} a new PIN?`,
     body: "Their current PIN stops working. You'll see a one-time PIN to hand to them; they choose their own PIN the next time they sign in.",
@@ -1554,6 +1565,8 @@ function PeopleDirectoryCard() {
   });
 
   const rows = people.data?.content ?? [];
+  const total = people.data?.totalElements ?? 0;
+  const editingPerson = editing?.person;
   return (
     <Card
       title="People"
@@ -1565,28 +1578,16 @@ function PeopleDirectoryCard() {
         <input
           className={field}
           placeholder="Search by name, registration number, staff ID or email…"
+          aria-label="Search people"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      {newPin && (
-        <div role="status" className="mx-4 mt-4 rounded-lg border border-[var(--status-good)]/40 bg-[var(--status-good)]/10 p-4">
-          <p className="text-sm font-medium text-[var(--fg)]">New PIN for {newPin.name}</p>
-          <p className="mt-1 text-xs text-[var(--fg-muted)]">
-            Give them this PIN now — it is only shown once. They sign in with {newPin.identifier || "their ID"} and this PIN, then choose their own.
-          </p>
-          <div className="mt-2 flex items-center gap-2">
-            <code className="rounded bg-[var(--surface-2)] px-2 py-1 font-mono text-lg tracking-widest text-[var(--fg)]">{newPin.pin}</code>
-            <button type="button" className={buttonGhost} onClick={() => { navigator.clipboard?.writeText(newPin.pin); toast("success", "Copied."); }}>
-              <Copy className="h-4 w-4" />
-              Copy
-            </button>
-            <button type="button" className={buttonGhost} onClick={() => setNewPin(null)}>Done</button>
-          </div>
-        </div>
-      )}
       <Table
         rows={rows}
+        searchable={false}
+        paginated={false}
+        bare
         loading={people.loading && !people.data}
         rowKey={(p) => p.id}
         emptyIcon={<Users />}
@@ -1596,18 +1597,25 @@ function PeopleDirectoryCard() {
           {
             label: "Person",
             render: (p) => (
-              <div>
-                <div className="font-medium text-[var(--fg)]">{p.fullName}</div>
-                {p.email && <div className="text-xs text-[var(--fg-muted)]">{p.email}</div>}
+              <div className="min-w-0">
+                <div className="break-words font-medium text-[var(--fg)]">{p.fullName}</div>
+                {p.email && <div className="hidden break-all text-xs text-[var(--fg-muted)] sm:block">{p.email}</div>}
+                {/* Phones and narrow tablets: the hidden columns' essentials, under the name. They wrap rather than widen the row. */}
+                <div className="mt-0.5 break-all text-xs text-[var(--fg-muted)] md:hidden">{p.identifiers[0]?.raw}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--fg-muted)] sm:hidden">
+                  <Badge tone={STATUS_TONE[p.effectiveStatus] ?? "amber"}>{humanize(p.effectiveStatus)}</Badge>
+                  {p.accessUntil && <span>ends {schoolDate(p.accessUntil)}</span>}
+                </div>
               </div>
             ),
           },
           {
             label: "ID number",
+            hideBelow: "md",
             render: (p) => (
               <div className="text-xs">
                 {p.identifiers.map((i) => (
-                  <div key={i.type + i.raw}>
+                  <div key={i.type + i.raw} className="whitespace-nowrap">
                     <span className="text-[var(--fg-muted)]">{i.type === "STAFF" ? "Staff" : "Reg"}:</span> {i.raw}
                   </div>
                 ))}
@@ -1616,6 +1624,7 @@ function PeopleDirectoryCard() {
           },
           {
             label: "Group",
+            hideBelow: "lg",
             render: (p) => (
               <Badge tone={p.category === "STAFF" ? "green" : "blue"}>
                 {p.category === "STAFF" ? "Staff · free WiFi" : p.groupName || p.groupCode}
@@ -1624,150 +1633,143 @@ function PeopleDirectoryCard() {
           },
           {
             label: "Status",
-            render: (p) => (
-              <Badge tone={p.effectiveStatus === "ACTIVE" ? "green" : p.effectiveStatus === "LOCKED" || p.effectiveStatus === "EXPIRED" ? "red" : "amber"}>
-                {humanize(p.effectiveStatus)}
-              </Badge>
-            ),
+            hideBelow: "sm",
+            render: (p) => <Badge tone={STATUS_TONE[p.effectiveStatus] ?? "amber"}>{humanize(p.effectiveStatus)}</Badge>,
           },
           {
             label: "Access ends",
+            hideBelow: "sm",
             render: (p) => <span className="whitespace-nowrap text-xs">{p.accessUntil ? schoolDate(p.accessUntil) : "—"}</span>,
           },
           {
             label: "",
-            className: "text-right",
+            className: "w-px text-right",
             render: (p) => {
-              const isStaff = p.category === "STAFF" || p.groupCode === "staff";
-              const hasStaffId = p.identifiers.some((i) => i.type === "STAFF");
-              const action = editing?.id === p.id ? editing.action : null;
-              const cancel = (
-                <button type="button" disabled={busy} onClick={close} className={buttonGhost}>
-                  Cancel
-                </button>
-              );
-              if (action === "date") {
-                return (
-                  <div className="flex flex-col items-end gap-2">
-                    <label className="w-full text-left text-xs text-[var(--fg-muted)]">
-                      {isStaff ? `New end date for ${p.fullName}` : `Graduation date for ${p.fullName}`}
-                      <input
-                        type="date"
-                        className={field}
-                        value={until}
-                        onChange={(e) => setUntil(e.target.value)}
-                        aria-label={isStaff ? `New end date for ${p.fullName}` : `Graduation date for ${p.fullName}`}
-                      />
-                    </label>
-                    <p className="text-left text-xs text-[var(--fg-muted)]">
-                      {isStaff
-                        ? "Staff access lasts at most one year."
-                        : "Picked the wrong year when registering? Set the real date their course ends — they can sign in again straight away."}
-                    </p>
-                    <div className="flex gap-2">
-                      <button type="button" disabled={busy || !until} onClick={() => saveUntil(p)} className={button}>
-                        Save date
-                      </button>
-                      {cancel}
-                    </div>
-                  </div>
-                );
-              }
-              if (action === "number") {
-                return (
-                  <div className="flex flex-col items-end gap-2">
-                    <label className="w-full text-left text-xs text-[var(--fg-muted)]">
-                      Correct registration number for {p.fullName}
-                      <input
-                        className={field}
-                        value={number}
-                        maxLength={128}
-                        onChange={(e) => setNumber(e.target.value)}
-                        aria-label={`Correct registration number for ${p.fullName}`}
-                      />
-                    </label>
-                    <p className="text-left text-xs text-[var(--fg-muted)]">They keep the same PIN. The old number stops working.</p>
-                    <div className="flex gap-2">
-                      <button type="button" disabled={busy || !number.trim() || number.trim() === regNumber(p)} onClick={() => saveNumber(p)} className={button}>
-                        Save number
-                      </button>
-                      {cancel}
-                    </div>
-                  </div>
-                );
-              }
-              if (action === "group") {
-                return (
-                  <div className="flex flex-col items-end gap-2">
-                    {!hasStaffId && (
-                      <input
-                        className={field}
-                        placeholder="Staff ID e.g. SNAHP/SF/02"
-                        value={staffId}
-                        onChange={(e) => setStaffId(e.target.value)}
-                      />
-                    )}
-                    {!isStaff && !hasStaffId && (
-                      <p className="text-xs text-[var(--fg-muted)]">Type their staff ID number first.</p>
-                    )}
-                    <div className="flex gap-2">
-                      <button type="button" disabled={busy || (!hasStaffId && !staffId.trim())} onClick={() => move(p, "staff")} className={button}>
-                        Make staff
-                      </button>
-                      {cancel}
-                    </div>
-                  </div>
-                );
-              }
+              const staff = isStaff(p);
+              const dateLabel = staff ? "Change end date" : "Change graduation date";
               return (
-                <div className="flex flex-wrap justify-end gap-2">
-                  {p.effectiveStatus === "LOCKED" && (
-                    <button type="button" disabled={busy} onClick={() => unlock(p)} className={button}>
+                <div className="flex items-center justify-end gap-1.5">
+                  {/* Only the fix that's needed right now gets a button; everything else lives in the menu. */}
+                  {p.effectiveStatus === "LOCKED" ? (
+                    <button type="button" disabled={busy} onClick={() => unlock(p)} className={`${button} whitespace-nowrap`}>
+                      <LockOpen className="h-4 w-4" aria-hidden />
                       Unlock
                     </button>
-                  )}
-                  <button type="button" disabled={busy} onClick={() => open(p, "date")} className={p.effectiveStatus === "EXPIRED" ? button : buttonGhost}>
-                    {isStaff ? "Change end date" : "Change graduation date"}
-                  </button>
-                  {!isStaff && regNumber(p) && (
-                    <button type="button" disabled={busy} onClick={() => open(p, "number")} className={buttonGhost}>
-                      Change number
+                  ) : p.effectiveStatus === "EXPIRED" ? (
+                    <button type="button" disabled={busy} onClick={() => open(p, "date")} className={`${button} whitespace-nowrap`}
+                      aria-label={staff ? `Renew ${p.fullName}` : `Fix graduation date for ${p.fullName}`}>
+                      <CalendarClock className="h-4 w-4" aria-hidden />
+                      {staff ? "Renew" : "Fix date"}
                     </button>
-                  )}
-                  <button type="button" disabled={busy} onClick={() => resetPin(p)} className={buttonGhost}>
-                    Reset PIN
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => disconnect(p)} className={buttonGhost}>
-                    Disconnect
-                  </button>
-                  {isStaff ? (
-                    <button type="button" disabled={busy} onClick={() => move(p, "student")} className={buttonGhost}>
-                      Move to students
-                    </button>
-                  ) : (
-                    <button type="button" disabled={busy} onClick={() => open(p, "group")} className={buttonGhost}>
-                      Move to staff
-                    </button>
-                  )}
+                  ) : null}
+                  <ActionMenu ariaLabel={`Actions for ${p.fullName}`}>
+                    <ActionMenuItem icon={<CalendarClock size={14} />} label={dateLabel} onClick={() => open(p, "date")} />
+                    {!staff && regNumber(p) && <ActionMenuItem icon={<IdCard size={14} />} label="Change number" onClick={() => open(p, "number")} />}
+                    <ActionMenuItem icon={<KeyRound size={14} />} label="Reset PIN" onClick={() => resetPin(p)} />
+                    {p.effectiveStatus === "LOCKED" && <ActionMenuItem icon={<LockOpen size={14} />} label="Unlock" onClick={() => unlock(p)} />}
+                    <ActionMenuItem icon={<ArrowLeftRight size={14} />} label={staff ? "Move to students" : "Move to staff"}
+                      onClick={() => (staff ? moveToStudents(p) : open(p, "group"))} />
+                    <ActionMenuItem icon={<Unplug size={14} />} label="Disconnect" danger onClick={() => disconnect(p)} />
+                  </ActionMenu>
                 </div>
               );
             },
           },
         ]}
       />
-      {(people.data?.totalElements ?? 0) > 20 && (
-        <div className="flex items-center justify-between border-t border-[var(--border)] p-4 text-sm text-[var(--fg-muted)]">
-          <span>{people.data?.totalElements.toLocaleString()} people</span>
+
+      {editing?.action === "date" && editingPerson && (
+        <Dialog
+          title={isStaff(editingPerson) ? `Change end date — ${editingPerson.fullName}` : `Change graduation date — ${editingPerson.fullName}`}
+          description={isStaff(editingPerson)
+            ? "Staff access lasts at most one year."
+            : "Picked the wrong year when registering? Set the real date their course ends — they can sign in again straight away."}
+          onClose={close}
+        >
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (until) saveUntil(editingPerson); }}>
+            <div>
+              <label htmlFor="person-until" className={label}>{isStaff(editingPerson) ? "New end date" : "Graduation date"}</label>
+              <input id="person-until" type="date" className={field} value={until} onChange={(e) => setUntil(e.target.value)} />
+              {editingPerson.accessUntil && <p className={hint}>Currently {schoolDate(editingPerson.accessUntil)}.</p>}
+            </div>
+            <DialogActions busy={busy} disabled={!until || until === editingPerson.accessUntil} submit="Save date" onCancel={close} />
+          </form>
+        </Dialog>
+      )}
+
+      {editing?.action === "number" && editingPerson && (
+        <Dialog title={`Change number — ${editingPerson.fullName}`} description="They keep the same PIN. The old number stops working." onClose={close}>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (number.trim() && number.trim() !== regNumber(editingPerson)) saveNumber(editingPerson); }}>
+            <div>
+              <label htmlFor="person-number" className={label}>Correct registration number</label>
+              <input id="person-number" className={field} value={number} maxLength={128} autoComplete="off" onChange={(e) => setNumber(e.target.value)} />
+              <p className={hint}>Currently {regNumber(editingPerson)}.</p>
+            </div>
+            <DialogActions busy={busy} disabled={!number.trim() || number.trim() === regNumber(editingPerson)} submit="Save number" onCancel={close} />
+          </form>
+        </Dialog>
+      )}
+
+      {editing?.action === "group" && editingPerson && (
+        <Dialog title={`Move ${editingPerson.fullName} to Staff`} description="Staff get free internet and are never asked to pay." onClose={close}>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); move(editingPerson, "staff"); }}>
+            {editingPerson.identifiers.some((i) => i.type === "STAFF") ? (
+              <p className="text-sm text-[var(--fg-body)]">They already have a staff ID, so they can be moved straight away.</p>
+            ) : (
+              <div>
+                <label htmlFor="person-staff-id" className={label}>Staff ID number</label>
+                <input id="person-staff-id" className={field} placeholder="e.g. SNAHP/SF/02" value={staffId} onChange={(e) => setStaffId(e.target.value)} />
+                <p className={hint}>Their registration number is removed; they sign in with this staff ID.</p>
+              </div>
+            )}
+            <DialogActions busy={busy} submit="Make staff" onCancel={close}
+              disabled={!editingPerson.identifiers.some((i) => i.type === "STAFF") && !staffId.trim()} />
+          </form>
+        </Dialog>
+      )}
+
+      {newPin && (
+        <Dialog title={`New PIN for ${newPin.name}`} description="Give them this PIN now — it is only shown once." onClose={() => setNewPin(null)}>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
+              <code className="font-mono text-2xl tracking-[0.3em] text-[var(--fg)]">{newPin.pin}</code>
+              <button type="button" className={buttonGhost} onClick={() => { navigator.clipboard?.writeText(newPin.pin); toast("success", "Copied."); }}>
+                <Copy className="h-4 w-4" aria-hidden />
+                Copy
+              </button>
+            </div>
+            <p className="text-xs text-[var(--fg-muted)]">
+              They sign in with {newPin.identifier || "their ID"} and this PIN, then choose their own.
+            </p>
+            <div className="flex justify-end">
+              <button type="button" className={button} onClick={() => setNewPin(null)}>Done</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {total > 20 && (
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] p-4 text-sm text-[var(--fg-muted)]">
+          <span>{total.toLocaleString()} people</span>
           <div className="flex gap-2">
             <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className={buttonGhost}>
               Previous
             </button>
-            <button type="button" disabled={(page + 1) * 20 >= (people.data?.totalElements ?? 0)} onClick={() => setPage(page + 1)} className={buttonGhost}>
+            <button type="button" disabled={(page + 1) * 20 >= total} onClick={() => setPage(page + 1)} className={buttonGhost}>
               Next
             </button>
           </div>
         </div>
       )}
     </Card>
+  );
+}
+
+function DialogActions({ busy, disabled, submit, onCancel }: { busy: boolean; disabled?: boolean; submit: string; onCancel: () => void }) {
+  return (
+    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <button type="button" disabled={busy} onClick={onCancel} className={buttonGhost}>Cancel</button>
+      <button type="submit" disabled={busy || disabled} className={button}>{busy ? "Saving…" : submit}</button>
+    </div>
   );
 }
