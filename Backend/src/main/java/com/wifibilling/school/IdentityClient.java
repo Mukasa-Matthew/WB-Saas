@@ -62,6 +62,33 @@ public class IdentityClient {
     /** Gives the person a new one-time PIN; the response's {@code pin} is shown to the owner once, to hand over. */
     public JsonNode resetPersonPin(long tenantId, String personId, String decidedBy) { return call("POST", person(tenantId, personId, "/reset-pin"), Map.of("decidedBy", decidedBy)); }
     public JsonNode disconnectPerson(long tenantId, String personId, String decidedBy) { return call("POST", person(tenantId, personId, "/disconnect"), Map.of("decidedBy", decidedBy)); }
+    /** Adds a student (number = registration number) or staff member (number = staff ID); the response's {@code pin} is shown once. */
+    public JsonNode addPerson(long tenantId, String fullName, String groupCode, String number, String phone, java.time.LocalDate accessUntil, String decidedBy) {
+        var body = new java.util.HashMap<String, Object>();
+        body.put("fullName", fullName.trim());
+        body.put("groupCode", groupCode);
+        body.put("number", number.trim());
+        if (phone != null && !phone.isBlank()) body.put("phone", phone.trim());
+        if (accessUntil != null) body.put("accessUntil", accessUntil.toString());
+        body.put("decidedBy", decidedBy);
+        return call("POST", school(tenantId, "/people"), body);
+    }
+    /** Corrects a name and/or phone; null leaves a field as it is, a blank phone clears it. */
+    public JsonNode editPerson(long tenantId, String personId, String fullName, String phone, String decidedBy) {
+        var body = new java.util.HashMap<String, Object>();
+        if (fullName != null) body.put("fullName", fullName.trim());
+        if (phone != null) body.put("phone", phone.trim());
+        body.put("decidedBy", decidedBy);
+        return call("PATCH", person(tenantId, personId, "/details"), body);
+    }
+    /** Issues a visitor pass under the school's switch and daily cap; the response's {@code code} is shown once. */
+    public JsonNode issueVisitorPass(long tenantId, String fullName, String phone, String reason, String durationUnit, int duration, String decidedBy) {
+        return call("POST", school(tenantId, "/visitor-passes"), Map.of("fullName", fullName.trim(), "phone", phone.trim(), "reason", reason.trim(),
+                "durationUnit", durationUnit, "duration", duration, "decidedBy", decidedBy));
+    }
+    public JsonNode revokeVisitorPass(long tenantId, UUID passId, String decidedBy) {
+        return call("POST", school(tenantId, "/visitor-passes/" + passId + "/revoke"), Map.of("decidedBy", decidedBy));
+    }
     /** Corrects a student's registration number; they sign in with the new one (same PIN) and the old one stops working. */
     public JsonNode changePersonNumber(long tenantId, String personId, String registrationNumber, String decidedBy) {
         return call("PATCH", person(tenantId, personId, "/registration-number"), Map.of("registrationNumber", registrationNumber.trim(), "decidedBy", decidedBy));

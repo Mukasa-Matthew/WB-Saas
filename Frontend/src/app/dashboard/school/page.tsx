@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import api from "@/lib/api";
-import { ArrowLeftRight, CalendarClock, CheckCircle, Copy, GraduationCap, IdCard, KeyRound, Lock, LockOpen, ShieldCheck, Ticket, Unplug, UserPlus, Users, WarningCircle, XCircle } from "@/components/icons";
+import { ArrowLeftRight, CalendarClock, CheckCircle, Copy, GraduationCap, IdCard, KeyRound, Lock, LockOpen, NotePencil, ShieldCheck, Ticket, Unplug, UserPlus, Users, WarningCircle, XCircle } from "@/components/icons";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { Dialog } from "@/components/ui/Dialog";
 import {
@@ -63,7 +63,7 @@ interface ActiveSession {
 }
 interface Person {
   id: string; fullName: string; groupCode: string; groupName: string; category: string;
-  email?: string | null; effectiveStatus: string; accessUntil?: string | null;
+  email?: string | null; phone?: string | null; effectiveStatus: string; accessUntil?: string | null;
   identifiers: { type: string; raw: string }[];
 }
 interface CategoryDataItem {
@@ -512,65 +512,14 @@ function SchoolPage() {
         )}
 
         {tab === "visitors" && (
-          <Card
-            title="Visitor passes"
-            description={settings?.visitorsEnabled
-              ? `Every pass the school's IT staff have issued (codes are never shown here). ${visitorSummary}.`
-              : "Visitor passes are switched off. Turn them on under Settings → Visitor passes."}
-            bodyClassName=""
-          >
-          <Table
-            bare
-            rows={passes.data?.content ?? []}
+          <VisitorPassesCard
+            passes={passes.data?.content ?? []}
             loading={passes.loading}
-            rowKey={(p) => p.id}
-            searchPlaceholder="Search visitor, phone or reason…"
-            emptyIcon={<Ticket />}
-            emptyTitle="No visitor passes yet"
-            emptyDescription={
-              overview.data?.settings.visitorsEnabled
-                ? "Passes appear here as the school issues them."
-                : "Switch visitors on to let the school issue passes."
-            }
-            columns={[
-              {
-                label: "Visitor",
-                render: (p) => (
-                  <span className="block min-w-0">
-                    <span className="block font-medium text-[var(--fg)]">{p.fullName}</span>
-                    <span className="block text-xs text-[var(--fg-muted)]">
-                      {p.phone} · {p.reason}
-                    </span>
-                  </span>
-                ),
-              },
-              {
-                label: "Issued by",
-                hideBelow: "md",
-                render: (p) => (
-                  <span className="text-xs">
-                    {p.issuedBy}
-                    <span className="block text-[var(--fg-muted)]">{relativeTime(p.issuedAt, now)}</span>
-                  </span>
-                ),
-              },
-              {
-                label: "Valid until",
-                hideBelow: "sm",
-                render: (p) => <span className="text-xs">{new Date(p.expiresAt).toLocaleString()}</span>,
-              },
-              {
-                label: "Status",
-                render: (p) => (
-                  <Badge tone={PASS_TONE[p.status] ?? "slate"} dot>
-                    {humanize(p.status === "REVOKED" ? "CANCELLED" : p.status)}
-                  </Badge>
-                ),
-                align: "right",
-              },
-            ]}
+            enabled={!!settings?.visitorsEnabled}
+            summary={visitorSummary}
+            now={now}
+            onChanged={() => { passes.load(); overview.load(); }}
           />
-          </Card>
         )}
 
         {tab === "settings" && (
@@ -1588,7 +1537,179 @@ function ExceptionRow({ request, now, onDecided }: { request: StaffException; no
   );
 }
 
-type PersonAction = "date" | "group" | "number";
+/** Visitor passes: the owner can issue one (the code is shown once) and cancel unused or in-use passes. */
+function VisitorPassesCard({ passes, loading, enabled, summary, now, onChanged }: {
+  passes: VisitorPass[]; loading: boolean; enabled: boolean; summary: string; now: number; onChanged: () => void;
+}) {
+  const toast = useToast();
+  const { confirm, dialog } = useConfirmDialog();
+  const blank = { fullName: "", phone: "", reason: "", durationUnit: "HOURS", duration: "4" };
+  const [form, setForm] = useState<typeof blank | null>(null);
+  const [issued, setIssued] = useState<{ name: string; code: string; expiresAt: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const max = form?.durationUnit === "DAYS" ? 2 : 48;
+  const duration = Number(form?.duration);
+  const valid = !!form && !!form.fullName.trim() && !!form.phone.trim() && !!form.reason.trim() && Number.isInteger(duration) && duration >= 1 && duration <= max;
+
+  const issue = async () => {
+    if (!form) return;
+    setBusy(true);
+    try {
+      const res = await api.post<{ code: string; pass: VisitorPass }>("/api/school/visitor-passes", {
+        fullName: form.fullName.trim(), phone: form.phone.trim(), reason: form.reason.trim(), durationUnit: form.durationUnit, duration,
+      });
+      setForm(null);
+      setIssued({ name: res.data.pass.fullName, code: res.data.code, expiresAt: res.data.pass.expiresAt });
+      onChanged();
+    } catch (err) {
+      toast("error", message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = (pass: VisitorPass) => confirm({
+    title: `Cancel ${pass.fullName}'s pass?`,
+    body: pass.status === "IN_USE" ? "The device using it is signed off the WiFi now, and the code stops working." : "The code stops working.",
+    confirmLabel: "Cancel pass",
+    onConfirm: async () => {
+      try {
+        await api.post(`/api/school/visitor-passes/${pass.id}/revoke`, {});
+        toast("success", `${pass.fullName}'s pass is cancelled.`);
+        onChanged();
+      } catch (err) {
+        toast("error", message(err));
+      }
+    },
+  });
+
+  return (
+    <Card
+      title="Visitor passes"
+      description={enabled
+        ? `Short-term WiFi for guests. Codes are shown only once, when a pass is issued. ${summary}.`
+        : "Visitor passes are switched off. Turn them on under Settings → Visitor passes."}
+      action={enabled ? (
+        <button type="button" className={button} onClick={() => setForm(blank)}>
+          <Ticket className="h-4 w-4" aria-hidden />
+          Issue pass
+        </button>
+      ) : undefined}
+      bodyClassName=""
+    >
+      {dialog}
+      <Table
+        bare
+        rows={passes}
+        loading={loading}
+        rowKey={(p) => p.id}
+        searchPlaceholder="Search visitor, phone or reason…"
+        emptyIcon={<Ticket />}
+        emptyTitle="No visitor passes yet"
+        emptyDescription={enabled ? "Issue one above, or passes appear here as the school's IT office issues them." : "Switch visitors on to issue passes."}
+        columns={[
+          {
+            label: "Visitor",
+            render: (p) => (
+              <span className="block min-w-0">
+                <span className="block break-words font-medium text-[var(--fg)]">{p.fullName}</span>
+                <span className="block break-words text-xs text-[var(--fg-muted)]">{p.phone} · {p.reason}</span>
+                <span className="mt-0.5 block text-[11px] text-[var(--fg-muted)] md:hidden">by {p.issuedBy}</span>
+              </span>
+            ),
+          },
+          {
+            label: "Issued by",
+            hideBelow: "md",
+            render: (p) => (
+              <span className="text-xs">
+                {p.issuedBy}
+                <span className="block text-[var(--fg-muted)]">{relativeTime(p.issuedAt, now)}</span>
+              </span>
+            ),
+          },
+          {
+            label: "Valid until",
+            hideBelow: "sm",
+            render: (p) => <span className="whitespace-nowrap text-xs">{new Date(p.expiresAt).toLocaleString()}</span>,
+          },
+          {
+            label: "Status",
+            render: (p) => (
+              <Badge tone={PASS_TONE[p.status] ?? "slate"} dot>
+                {humanize(p.status === "REVOKED" ? "CANCELLED" : p.status)}
+              </Badge>
+            ),
+          },
+          {
+            label: "",
+            className: "w-px text-right",
+            render: (p) => (p.status === "UNUSED" || p.status === "IN_USE") && enabled ? (
+              <ActionMenu ariaLabel={`Actions for ${p.fullName}'s pass`}>
+                <ActionMenuItem icon={<XCircle size={14} />} label="Cancel pass" danger onClick={() => cancel(p)} />
+              </ActionMenu>
+            ) : null,
+          },
+        ]}
+      />
+
+      {form && (
+        <Dialog title="Issue a visitor pass" description="The pass works on one device. It counts towards today's limit." onClose={() => !busy && setForm(null)}>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (valid) issue(); }}>
+            <div>
+              <label htmlFor="pass-name" className={label}>Visitor&apos;s name</label>
+              <input id="pass-name" className={field} value={form.fullName} maxLength={200} autoFocus onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor="pass-phone" className={label}>Phone</label>
+              <input id="pass-phone" className={field} type="tel" value={form.phone} maxLength={32} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor="pass-reason" className={label}>Reason for visit</label>
+              <input id="pass-reason" className={field} value={form.reason} maxLength={500} placeholder="e.g. Parents' meeting" onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor="pass-duration" className={label}>Valid for</label>
+              <div className="flex items-center gap-2">
+                <div className="w-24 shrink-0">
+                  <input id="pass-duration" className={field} type="number" min={1} max={max} value={form.duration}
+                    onChange={(e) => setForm({ ...form, duration: e.target.value })} />
+                </div>
+                <Segmented
+                  label="Duration unit"
+                  value={form.durationUnit}
+                  onChange={(v) => setForm({ ...form, durationUnit: v, duration: v === "DAYS" && Number(form.duration) > 2 ? "1" : form.duration })}
+                  options={[{ key: "HOURS", label: "Hours" }, { key: "DAYS", label: "Days" }]}
+                />
+              </div>
+              <p className={hint}>Up to 48 hours or 2 days.</p>
+            </div>
+            <DialogActions busy={busy} disabled={!valid} submit="Issue pass" onCancel={() => setForm(null)} />
+          </form>
+        </Dialog>
+      )}
+
+      {issued && (
+        <Dialog title={`Pass for ${issued.name}`} description="Give them this code now — it is only shown once." onClose={() => setIssued(null)}>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
+              <code className="font-mono text-2xl tracking-[0.2em] text-[var(--fg)]">{issued.code}</code>
+              <button type="button" className={buttonGhost} onClick={() => { navigator.clipboard?.writeText(issued.code); toast("success", "Copied."); }}>
+                <Copy className="h-4 w-4" aria-hidden />
+                Copy
+              </button>
+            </div>
+            <p className="text-xs text-[var(--fg-muted)]">They enter it on the WiFi sign-in page. Valid until {new Date(issued.expiresAt).toLocaleString()}.</p>
+            <div className="flex justify-end">
+              <button type="button" className={button} onClick={() => setIssued(null)}>Done</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+type PersonAction = "date" | "group" | "number" | "details";
 
 const STATUS_TONE: Record<string, "green" | "red" | "amber"> = { ACTIVE: "green", LOCKED: "red", EXPIRED: "red" };
 
@@ -1602,8 +1723,12 @@ function PeopleDirectoryCard() {
   const [staffId, setStaffId] = useState("");
   const [until, setUntil] = useState("");
   const [number, setNumber] = useState("");
-  const [newPin, setNewPin] = useState<{ name: string; identifier: string; pin: string } | null>(null);
+  const [newPin, setNewPin] = useState<{ name: string; identifier: string; pin: string; added?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [newPerson, setNewPerson] = useState({ fullName: "", groupCode: "student", number: "", accessUntil: "", phone: "" });
   useEffect(() => {
     const t = setTimeout(() => { setQ(search.trim()); setPage(0); }, 300);
     return () => clearTimeout(t);
@@ -1618,7 +1743,10 @@ function PeopleDirectoryCard() {
     setStaffId("");
     setUntil(person.accessUntil ?? "");
     setNumber(regNumber(person) ?? "");
+    setName(person.fullName);
+    setPhone(person.phone ?? "");
   };
+  const startAdding = () => { setNewPerson({ fullName: "", groupCode: "student", number: "", accessUntil: "", phone: "" }); setAdding(true); };
   const close = () => { if (!busy) setEditing(null); };
 
   /** Runs one owner action, then reloads the list. On failure the form stays open with the school system's reason. */
@@ -1648,6 +1776,30 @@ function PeopleDirectoryCard() {
     () => api.patch(path(person, "registration-number"), { registrationNumber: number.trim() }),
     `${person.fullName} now signs in with ${number.trim()}. Their PIN is unchanged; the old number no longer works.`,
   );
+  const saveDetails = (person: Person) => run(
+    () => api.patch(path(person, "details"), { fullName: name.trim(), phone: phone.trim() }),
+    `${name.trim()}'s details are saved.`,
+  );
+  const addPerson = async () => {
+    setBusy(true);
+    try {
+      const staffMember = newPerson.groupCode === "staff";
+      const res = await api.post<{ pin: string; person: Person }>("/api/school/people", {
+        fullName: newPerson.fullName.trim(),
+        groupCode: newPerson.groupCode,
+        number: newPerson.number.trim(),
+        ...(newPerson.phone.trim() ? { phone: newPerson.phone.trim() } : {}),
+        ...(!staffMember && newPerson.accessUntil ? { accessUntil: newPerson.accessUntil } : {}),
+      });
+      setAdding(false);
+      setNewPin({ name: newPerson.fullName.trim(), identifier: newPerson.number.trim(), pin: res.data.pin, added: true });
+      people.load();
+    } catch (err) {
+      toast("error", message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
   const unlock = (person: Person) => run(
     () => api.post(path(person, "unlock"), {}),
     `${person.fullName} is unlocked and can sign in again.`,
@@ -1693,6 +1845,12 @@ function PeopleDirectoryCard() {
     <Card
       title="People"
       description="Every student and staff member at this school. When IT isn't around, fix sign-in problems here: a wrong registration number or graduation date, a forgotten PIN, a locked account, or a stuck device. Every change shows in the school's activity log under your name."
+      action={
+        <button type="button" onClick={startAdding} className={button}>
+          <UserPlus className="h-4 w-4" aria-hidden />
+          Add person
+        </button>
+      }
       bodyClassName=""
     >
       {dialog}
@@ -1787,6 +1945,7 @@ function PeopleDirectoryCard() {
                   <ActionMenu ariaLabel={`Actions for ${p.fullName}`}>
                     <ActionMenuItem icon={<CalendarClock size={14} />} label={dateLabel} onClick={() => open(p, "date")} />
                     {!staff && regNumber(p) && <ActionMenuItem icon={<IdCard size={14} />} label="Change number" onClick={() => open(p, "number")} />}
+                    <ActionMenuItem icon={<NotePencil size={14} />} label="Edit name & phone" onClick={() => open(p, "details")} />
                     <ActionMenuItem icon={<KeyRound size={14} />} label="Reset PIN" onClick={() => resetPin(p)} />
                     {p.effectiveStatus === "LOCKED" && <ActionMenuItem icon={<LockOpen size={14} />} label="Unlock" onClick={() => unlock(p)} />}
                     <ActionMenuItem icon={<ArrowLeftRight size={14} />} label={staff ? "Move to students" : "Move to staff"}
@@ -1850,8 +2009,73 @@ function PeopleDirectoryCard() {
         </Dialog>
       )}
 
+      {editing?.action === "details" && editingPerson && (
+        <Dialog title={`Edit name & phone — ${editingPerson.fullName}`} onClose={close}>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) saveDetails(editingPerson); }}>
+            <div>
+              <label htmlFor="person-name" className={label}>Full name</label>
+              <input id="person-name" className={field} value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="person-phone" className={label}>Phone (optional)</label>
+              <input id="person-phone" className={field} type="tel" value={phone} maxLength={32} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. 0772 123456" />
+              <p className={hint}>Leave empty to remove it.</p>
+            </div>
+            <DialogActions busy={busy} submit="Save" onCancel={close}
+              disabled={!name.trim() || (name.trim() === editingPerson.fullName && phone.trim() === (editingPerson.phone ?? ""))} />
+          </form>
+        </Dialog>
+      )}
+
+      {adding && (
+        <Dialog title="Add a person" description="For students or staff the IT office hasn't added yet. You'll get their first PIN to hand over." onClose={() => !busy && setAdding(false)}>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); addPerson(); }}>
+            <div>
+              <label htmlFor="add-name" className={label}>Full name</label>
+              <input id="add-name" className={field} value={newPerson.fullName} maxLength={200} autoFocus
+                onChange={(e) => setNewPerson({ ...newPerson, fullName: e.target.value })} />
+            </div>
+            <fieldset>
+              <legend className={label}>Group</legend>
+              <Segmented
+                label="Group"
+                value={newPerson.groupCode}
+                onChange={(v) => setNewPerson({ ...newPerson, groupCode: v })}
+                options={[{ key: "student", label: "Student" }, { key: "staff", label: "Staff" }]}
+              />
+            </fieldset>
+            <div>
+              <label htmlFor="add-number" className={label}>{newPerson.groupCode === "staff" ? "Staff ID number" : "Registration number"}</label>
+              <input id="add-number" className={`${field} font-mono`} value={newPerson.number} maxLength={128} autoComplete="off"
+                placeholder={newPerson.groupCode === "staff" ? "e.g. SNAHP/SF/02" : "e.g. SNAHP/2026/044"}
+                onChange={(e) => setNewPerson({ ...newPerson, number: e.target.value })} />
+              <p className={hint}>They sign in with this and their PIN.</p>
+            </div>
+            {newPerson.groupCode === "student" ? (
+              <div>
+                <label htmlFor="add-until" className={label}>Graduation date</label>
+                <input id="add-until" type="date" className={field} value={newPerson.accessUntil}
+                  onChange={(e) => setNewPerson({ ...newPerson, accessUntil: e.target.value })} />
+                <p className={hint}>When their course ends; their WiFi access ends then.</p>
+              </div>
+            ) : (
+              <p className={hint}>Staff get free WiFi for one year; renew it each year.</p>
+            )}
+            <div>
+              <label htmlFor="add-phone" className={label}>Phone (optional)</label>
+              <input id="add-phone" className={field} type="tel" value={newPerson.phone} maxLength={32}
+                onChange={(e) => setNewPerson({ ...newPerson, phone: e.target.value })} />
+            </div>
+            <DialogActions busy={busy} submit="Add person" onCancel={() => setAdding(false)}
+              disabled={!newPerson.fullName.trim() || !newPerson.number.trim() || (newPerson.groupCode === "student" && !newPerson.accessUntil)} />
+          </form>
+        </Dialog>
+      )}
+
       {newPin && (
-        <Dialog title={`New PIN for ${newPin.name}`} description="Give them this PIN now — it is only shown once." onClose={() => setNewPin(null)}>
+        <Dialog title={newPin.added ? `${newPin.name} is added` : `New PIN for ${newPin.name}`}
+          description={newPin.added ? "Give them their first PIN now — it is only shown once." : "Give them this PIN now — it is only shown once."}
+          onClose={() => setNewPin(null)}>
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <code className="font-mono text-2xl tracking-[0.3em] text-[var(--fg)]">{newPin.pin}</code>

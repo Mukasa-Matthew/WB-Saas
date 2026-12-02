@@ -189,5 +189,39 @@ public class SchoolController {
         return identity.disconnectPerson(schools.school(principal.getTenantId()).getId(), id, decidedBy(principal));
     }
 
+    /** Adds a student or staff member when IT is away. Students need a leaving date; staff get at most a year. */
+    public record NewPerson(@NotBlank @Size(max = 200) String fullName, @NotBlank @Pattern(regexp = "student|staff") String groupCode,
+                            @NotBlank @Size(max = 128) String number, @Size(max = 32) String phone, java.time.LocalDate accessUntil) {}
+
+    @PostMapping("/people")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public JsonNode addPerson(@AuthenticationPrincipal TenantPrincipal principal, @Valid @RequestBody NewPerson body) {
+        return identity.addPerson(schools.school(principal.getTenantId()).getId(), body.fullName(), body.groupCode(), body.number(), body.phone(), body.accessUntil(), decidedBy(principal));
+    }
+
+    /** Corrects a person's name or phone. */
+    public record PersonDetails(@Size(max = 200) String fullName, @Size(max = 32) String phone) {}
+
+    @PatchMapping("/people/{id}/details")
+    public JsonNode editPerson(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable String id, @Valid @RequestBody PersonDetails body) {
+        return identity.editPerson(schools.school(principal.getTenantId()).getId(), id, body.fullName(), body.phone(), decidedBy(principal));
+    }
+
+    /** Issues a visitor pass (within the school's visitors switch and daily cap); the code is shown once. */
+    public record NewVisitorPass(@NotBlank @Size(max = 200) String fullName, @NotBlank @Size(max = 32) String phone, @NotBlank @Size(max = 500) String reason,
+                                 @NotNull @Pattern(regexp = "HOURS|DAYS") String durationUnit, @Min(1) @Max(48) int duration) {}
+
+    @PostMapping("/visitor-passes")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public JsonNode issueVisitorPass(@AuthenticationPrincipal TenantPrincipal principal, @Valid @RequestBody NewVisitorPass body) {
+        return identity.issueVisitorPass(schools.school(principal.getTenantId()).getId(), body.fullName(), body.phone(), body.reason(), body.durationUnit(), body.duration(), decidedBy(principal));
+    }
+
+    /** Cancels a visitor pass; a device using it is signed out. */
+    @PostMapping("/visitor-passes/{id}/revoke")
+    public JsonNode revokeVisitorPass(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable UUID id) {
+        return identity.revokeVisitorPass(schools.school(principal.getTenantId()).getId(), id, decidedBy(principal));
+    }
+
     private static String decidedBy(TenantPrincipal principal) { return principal.getName() + " (" + principal.getUsername() + ")"; }
 }
