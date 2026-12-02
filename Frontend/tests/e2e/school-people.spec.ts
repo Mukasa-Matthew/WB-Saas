@@ -27,7 +27,7 @@ test.describe("School people: owner changes an end date", () => {
       saved = req.postDataJSON().accessUntil;
       return { person: { ...STUDENT, accessUntil: saved, effectiveStatus: "ACTIVE" } };
     });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
 
     const row = page.getByRole("row", { name: /Namiro Flavia/ });
     await expect(row.getByText("30 Nov 2026", { exact: true })).toBeVisible();
@@ -49,7 +49,7 @@ test.describe("School people: owner changes an end date", () => {
   test("the school system's reason is shown when a date is refused", async ({ page, api }) => {
     api.on("GET", "/api/school/people", { content: [{ ...STUDENT, category: "STAFF", groupCode: "staff", groupName: "Staff", effectiveStatus: "ACTIVE", accessUntil: "2027-06-01", identifiers: [{ type: "STAFF", raw: "SNAHP/ST/05" }] }], totalElements: 1 });
     api.on("PATCH", /\/api\/school\/people\/.+\/access-until$/, { status: 400, body: { message: "Staff access lasts at most one year. Renew it each year." } });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
 
     await page.getByRole("button", { name: "Actions for Namiro Flavia" }).click();
     await page.getByRole("button", { name: "Change end date" }).click();
@@ -76,7 +76,7 @@ test.describe("School people: owner fixes sign-in when IT is away", () => {
       saved = req.postDataJSON().registrationNumber;
       return { person: { ...STUDENT, identifiers: [{ type: "REG", raw: saved }] } };
     });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
 
     const row = page.getByRole("row", { name: /Namiro Flavia/ });
     await page.getByRole("button", { name: "Actions for Namiro Flavia" }).click();
@@ -98,7 +98,7 @@ test.describe("School people: owner fixes sign-in when IT is away", () => {
   test("a refused number shows the school system's reason and stays open", async ({ page, api }) => {
     api.on("GET", "/api/school/people", { content: [{ ...STUDENT, effectiveStatus: "ACTIVE" }], totalElements: 1 });
     api.on("PATCH", /\/api\/school\/people\/.+\/registration-number$/, { status: 409, body: { message: "This identifier belongs to Amina Nakato." } });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
 
     await page.getByRole("button", { name: "Actions for Namiro Flavia" }).click();
     await page.getByRole("button", { name: "Change number" }).click();
@@ -111,7 +111,7 @@ test.describe("School people: owner fixes sign-in when IT is away", () => {
   test("resets a PIN only after confirming, and shows the one-time PIN", async ({ page, api }) => {
     api.on("GET", "/api/school/people", { content: [{ ...STUDENT, effectiveStatus: "ACTIVE" }], totalElements: 1 });
     api.on("POST", /\/api\/school\/people\/.+\/reset-pin$/, { person: STUDENT, pin: "4826" });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
 
     await page.getByRole("button", { name: "Actions for Namiro Flavia" }).click();
     await page.getByRole("button", { name: "Reset PIN" }).click();
@@ -132,7 +132,7 @@ test.describe("School people: owner fixes sign-in when IT is away", () => {
     api.on("GET", "/api/school/people", () => ({ content: [{ ...STUDENT, effectiveStatus: locked ? "LOCKED" : "ACTIVE" }], totalElements: 1 }));
     api.on("POST", /\/api\/school\/people\/.+\/unlock$/, () => { locked = false; return { status: 204, raw: "" }; });
     api.on("POST", /\/api\/school\/people\/.+\/disconnect$/, { disconnectJobId: "5f0c1d4e-1a2b-4c3d-8e9f-001122334455" });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
 
     const row = page.getByRole("row", { name: /Namiro Flavia/ });
     await row.getByRole("button", { name: "Unlock" }).click();
@@ -153,7 +153,7 @@ test.describe("@phone school people", () => {
     api.on("GET", "/api/school", OVERVIEW);
     api.on("GET", "/api/school/status", { school: true });
     api.on("GET", "/api/school/people", { content: [STUDENT], totalElements: 1 });
-    await page.goto("/dashboard/school");
+    await page.goto("/dashboard/school?tab=people");
     const row = page.getByRole("row", { name: /Namiro Flavia/ });
     await row.scrollIntoViewIfNeeded();
     await expect(row).toContainText("SNAHP/2026/017"); // ID shown under the name on phones
