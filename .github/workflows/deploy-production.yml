@@ -96,8 +96,15 @@ jobs:
           echo "CI check runs verified: Both Backend and Frontend passed."
 
           # Pin the exact CI run: ci.yml, push to main, successful, head_sha == target commit.
-          RUN_ID=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${COMMIT}&branch=main&event=push&status=success&per_page=20" \
-            -q "[.workflow_runs[] | select(.head_sha==\"${COMMIT}\" and .path==\".github/workflows/ci.yml\" and .conclusion==\"success\")] | sort_by(.run_number) | last | .id // empty")
+          PICK="[.workflow_runs[] | select(.head_sha==\"${COMMIT}\" and .path==\".github/workflows/ci.yml\" and .event==\"push\" and .head_branch==\"main\" and .conclusion==\"success\")] | sort_by(.run_number) | last | .id // empty"
+          RUN_ID=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${COMMIT}&branch=main&event=push&status=success&per_page=20" -q "${PICK}")
+          if [ -z "${RUN_ID}" ]; then
+            # GitHub's filtered run search can lag well behind finished runs during Actions incidents
+            # (seen 2 Dec 2026). Fall back to the unfiltered recent-runs list; PICK applies the same
+            # commit, workflow, event, branch and success checks, and the jobs check below still runs.
+            echo "Filtered run search found nothing; checking the recent runs list..."
+            RUN_ID=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=100" -q "${PICK}")
+          fi
           if [ -z "${RUN_ID}" ]; then
             echo "ERROR: No successful ci.yml push run on main found for commit ${COMMIT}!" >&2
             exit 1
