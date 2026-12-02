@@ -108,4 +108,6 @@ export {
   TrendingDown,
   Printer,
   Lightbulb,
+  Sparkles,
+  SendHorizontal as PaperPlaneRight,
 } from "lucide-react";

@@ -28,6 +28,7 @@ import {
   LinkSimple,
   GraduationCap,
   Tray,
+  Sparkles,
 } from "@/components/icons";
 
 interface SidebarStats {
@@ -92,6 +93,7 @@ function TenantDashboardLayoutInner({ children }: { children: React.ReactNode })
 
   const nav: NavItem[] = [
     { name: "Dashboard", href: "/dashboard", icon: SquaresFour, group: "" },
+    { name: "Ask AirPairy", href: "/dashboard/assistant", icon: Sparkles, group: "" },
     { name: "Who's online", href: "/dashboard/users", icon: Radio, group: "Customers", badge: { value: stats?.activeUsers || 0, tone: "info", label: "online" } },
     { name: "Customers", href: "/dashboard/customers", icon: Users, group: "Customers", badge: { value: stats?.totalCustomers || 0, tone: "neutral", label: "customers" } },
     { name: "Expired customers", href: "/dashboard/expired", icon: ClockCounterClockwise, group: "Customers" },
