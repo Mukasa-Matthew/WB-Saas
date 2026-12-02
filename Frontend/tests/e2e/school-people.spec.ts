@@ -31,9 +31,9 @@ test.describe("School people: owner changes an end date", () => {
 
     const row = page.getByRole("row", { name: /Namiro Flavia/ });
     await expect(row.getByText("30 Nov 2026")).toBeVisible();
-    await row.getByRole("button", { name: "Change end date" }).click();
+    await row.getByRole("button", { name: "Change graduation date" }).click();
 
-    const date = page.getByLabel("New end date for Namiro Flavia");
+    const date = page.getByLabel("Graduation date for Namiro Flavia");
     await expect(date).toHaveValue("2026-11-30"); // starts from the current date
     await date.fill("2028-11-30");
     await page.getByRole("button", { name: "Save date" }).click();
@@ -56,5 +56,87 @@ test.describe("School people: owner changes an end date", () => {
     await page.getByRole("button", { name: "Save date" }).click();
     await expect(page.getByText("Staff access lasts at most one year. Renew it each year.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Save date" })).toBeVisible(); // stays open to try another date
+  });
+});
+
+test.describe("School people: owner fixes sign-in when IT is away", () => {
+  test.beforeEach(({ api }) => {
+    api.on("GET", "/api/school", OVERVIEW);
+    api.on("GET", "/api/school/status", { school: true });
+  });
+
+  test("corrects a student's registration number", async ({ page, api }) => {
+    let saved: string | null = null;
+    api.on("GET", "/api/school/people", () => ({
+      content: [{ ...STUDENT, effectiveStatus: "ACTIVE", identifiers: [{ type: "REG", raw: saved ?? "SNAHP/2026/017" }] }], totalElements: 1,
+    }));
+    api.on("PATCH", /\/api\/school\/people\/.+\/registration-number$/, (req: Request) => {
+      saved = req.postDataJSON().registrationNumber;
+      return { person: { ...STUDENT, identifiers: [{ type: "REG", raw: saved }] } };
+    });
+    await page.goto("/dashboard/school");
+
+    const row = page.getByRole("row", { name: /Namiro Flavia/ });
+    await row.getByRole("button", { name: "Change number" }).click();
+    const input = page.getByLabel("Correct registration number for Namiro Flavia");
+    await expect(input).toHaveValue("SNAHP/2026/017");
+    await expect(page.getByRole("button", { name: "Save number" })).toBeDisabled(); // unchanged
+    await input.fill(" SNAHP/2026/071 ");
+    await page.getByRole("button", { name: "Save number" }).click();
+
+    await expect(page.getByText("Namiro Flavia now signs in with SNAHP/2026/071.", { exact: false })).toBeVisible();
+    await expect(row.getByText("SNAHP/2026/071")).toBeVisible();
+    const call = api.calls(/\/api\/school\/people\/.+\/registration-number$/, "PATCH")[0];
+    expect(new URL(call.url()).pathname).toBe("/api/school/people/synergyinstitutewifi-29b4941b/registration-number");
+    expect(call.postDataJSON()).toEqual({ registrationNumber: "SNAHP/2026/071" });
+  });
+
+  test("a refused number shows the school system's reason and stays open", async ({ page, api }) => {
+    api.on("GET", "/api/school/people", { content: [{ ...STUDENT, effectiveStatus: "ACTIVE" }], totalElements: 1 });
+    api.on("PATCH", /\/api\/school\/people\/.+\/registration-number$/, { status: 409, body: { message: "This identifier belongs to Amina Nakato." } });
+    await page.goto("/dashboard/school");
+
+    await page.getByRole("row", { name: /Namiro Flavia/ }).getByRole("button", { name: "Change number" }).click();
+    await page.getByLabel("Correct registration number for Namiro Flavia").fill("SNAHP/2026/001");
+    await page.getByRole("button", { name: "Save number" }).click();
+    await expect(page.getByText("This identifier belongs to Amina Nakato.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save number" })).toBeVisible();
+  });
+
+  test("resets a PIN only after confirming, and shows the one-time PIN", async ({ page, api }) => {
+    api.on("GET", "/api/school/people", { content: [{ ...STUDENT, effectiveStatus: "ACTIVE" }], totalElements: 1 });
+    api.on("POST", /\/api\/school\/people\/.+\/reset-pin$/, { person: STUDENT, pin: "4826" });
+    await page.goto("/dashboard/school");
+
+    await page.getByRole("row", { name: /Namiro Flavia/ }).getByRole("button", { name: "Reset PIN" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("Give Namiro Flavia a new PIN?");
+    expect(api.calls(/\/reset-pin$/, "POST")).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Reset PIN" }).click();
+
+    await expect(page.getByText("New PIN for Namiro Flavia")).toBeVisible();
+    await expect(page.getByText("4826", { exact: true })).toBeVisible();
+    expect(new URL(api.calls(/\/reset-pin$/, "POST")[0].url()).pathname).toBe("/api/school/people/synergyinstitutewifi-29b4941b/reset-pin");
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByText("4826", { exact: true })).toHaveCount(0);
+  });
+
+  test("unlocks a locked person and disconnects after confirming", async ({ page, api }) => {
+    let locked = true;
+    api.on("GET", "/api/school/people", () => ({ content: [{ ...STUDENT, effectiveStatus: locked ? "LOCKED" : "ACTIVE" }], totalElements: 1 }));
+    api.on("POST", /\/api\/school\/people\/.+\/unlock$/, () => { locked = false; return { status: 204, raw: "" }; });
+    api.on("POST", /\/api\/school\/people\/.+\/disconnect$/, { disconnectJobId: "5f0c1d4e-1a2b-4c3d-8e9f-001122334455" });
+    await page.goto("/dashboard/school");
+
+    const row = page.getByRole("row", { name: /Namiro Flavia/ });
+    await row.getByRole("button", { name: "Unlock" }).click();
+    await expect(page.getByText("Namiro Flavia is unlocked and can sign in again.")).toBeVisible();
+    await expect(row.getByRole("button", { name: "Unlock" })).toHaveCount(0);
+
+    await row.getByRole("button", { name: "Disconnect" }).click();
+    expect(api.calls(/\/disconnect$/, "POST")).toHaveLength(0);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Disconnect" }).click();
+    await expect(page.getByText("Namiro Flavia is being disconnected.")).toBeVisible();
+    expect(new URL(api.calls(/\/disconnect$/, "POST")[0].url()).pathname).toBe("/api/school/people/synergyinstitutewifi-29b4941b/disconnect");
   });
 });
