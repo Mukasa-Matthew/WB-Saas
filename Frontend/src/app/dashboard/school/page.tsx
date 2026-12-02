@@ -1464,32 +1464,43 @@ function ExceptionRow({ request, now, onDecided }: { request: StaffException; no
   );
 }
 
+type PersonAction = "date" | "group" | "number";
+
 function PeopleDirectoryCard() {
   const toast = useToast();
+  const { confirm, dialog } = useConfirmDialog();
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
-  const [moving, setMoving] = useState<Person | null>(null);
+  const [editing, setEditing] = useState<{ id: string; action: PersonAction } | null>(null);
   const [staffId, setStaffId] = useState("");
-  const [dating, setDating] = useState<Person | null>(null);
   const [until, setUntil] = useState("");
+  const [number, setNumber] = useState("");
+  const [newPin, setNewPin] = useState<{ name: string; identifier: string; pin: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => { setQ(search.trim()); setPage(0); }, 300);
     return () => clearTimeout(t);
   }, [search]);
   const people = useApi<Page<Person>>(`/api/school/people?q=${encodeURIComponent(q)}&page=${page}`);
+  const path = (person: Person, suffix: string) => `/api/school/people/${encodeURIComponent(person.id)}/${suffix}`;
+  const regNumber = (person: Person) => person.identifiers.find((i) => i.type === "REG")?.raw;
 
-  const move = async (person: Person, groupCode: string) => {
+  const open = (person: Person, action: PersonAction) => {
+    setEditing({ id: person.id, action });
+    setStaffId("");
+    setUntil(person.accessUntil ?? "");
+    setNumber(regNumber(person) ?? "");
+  };
+  const close = () => { setEditing(null); setStaffId(""); setUntil(""); setNumber(""); };
+
+  /** Runs one owner action, then reloads the list. Errors carry the school system's own reason. */
+  const run = async (work: () => Promise<unknown>, done: string) => {
     setBusy(true);
     try {
-      await api.post(`/api/school/people/${person.id}/group`, {
-        groupCode,
-        ...(staffId.trim() ? { staffId: staffId.trim() } : {}),
-      });
-      toast("success", `${person.fullName} moved to ${groupCode === "staff" ? "Staff" : "Students"}. Staff get free internet — they are never asked to pay.`);
-      setMoving(null);
-      setStaffId("");
+      await work();
+      toast("success", done);
+      close();
       people.load();
     } catch (err) {
       toast("error", message(err));
@@ -1498,28 +1509,58 @@ function PeopleDirectoryCard() {
     }
   };
 
-  const saveUntil = async (person: Person) => {
-    setBusy(true);
-    try {
-      await api.patch(`/api/school/people/${encodeURIComponent(person.id)}/access-until`, { accessUntil: until });
-      toast("success", `${person.fullName}'s access now ends on ${schoolDate(until)}.`);
-      setDating(null);
-      setUntil("");
-      people.load();
-    } catch (err) {
-      toast("error", message(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const move = (person: Person, groupCode: string) => run(
+    () => api.post(path(person, "group"), { groupCode, ...(staffId.trim() ? { staffId: staffId.trim() } : {}) }),
+    `${person.fullName} moved to ${groupCode === "staff" ? "Staff" : "Students"}. Staff get free internet — they are never asked to pay.`,
+  );
+  const saveUntil = (person: Person) => run(
+    () => api.patch(path(person, "access-until"), { accessUntil: until }),
+    `${person.fullName}'s access now ends on ${schoolDate(until)}.`,
+  );
+  const saveNumber = (person: Person) => run(
+    () => api.patch(path(person, "registration-number"), { registrationNumber: number.trim() }),
+    `${person.fullName} now signs in with ${number.trim()}. Their PIN is unchanged; the old number no longer works.`,
+  );
+  const unlock = (person: Person) => run(
+    () => api.post(path(person, "unlock"), {}),
+    `${person.fullName} is unlocked and can sign in again.`,
+  );
+  const resetPin = (person: Person) => confirm({
+    title: `Give ${person.fullName} a new PIN?`,
+    body: "Their current PIN stops working. You'll see a one-time PIN to hand to them; they choose their own PIN the next time they sign in.",
+    confirmLabel: "Reset PIN",
+    onConfirm: async () => {
+      try {
+        const res = await api.post<{ pin: string }>(path(person, "reset-pin"), {});
+        setNewPin({ name: person.fullName, identifier: person.identifiers[0]?.raw ?? "", pin: res.data.pin });
+        people.load();
+      } catch (err) {
+        toast("error", message(err));
+      }
+    },
+  });
+  const disconnect = (person: Person) => confirm({
+    title: `Disconnect ${person.fullName}?`,
+    body: "Their devices are signed off the WiFi now. They can sign in again straight away with their ID and PIN.",
+    confirmLabel: "Disconnect",
+    onConfirm: async () => {
+      try {
+        await api.post(path(person, "disconnect"), {});
+        toast("success", `${person.fullName} is being disconnected.`);
+      } catch (err) {
+        toast("error", message(err));
+      }
+    },
+  });
 
   const rows = people.data?.content ?? [];
   return (
     <Card
       title="People"
-      description="Every student and staff member registered at this school. If IT placed someone in the wrong group or typed the wrong end date, fix it here — moving a person to Staff gives them free internet automatically."
+      description="Every student and staff member at this school. When IT isn't around, fix sign-in problems here: a wrong registration number or graduation date, a forgotten PIN, a locked account, or a stuck device. Every change shows in the school's activity log under your name."
       bodyClassName=""
     >
+      {dialog}
       <div className="border-b border-[var(--border)] p-4">
         <input
           className={field}
@@ -1528,6 +1569,22 @@ function PeopleDirectoryCard() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      {newPin && (
+        <div role="status" className="mx-4 mt-4 rounded-lg border border-[var(--status-good)]/40 bg-[var(--status-good)]/10 p-4">
+          <p className="text-sm font-medium text-[var(--fg)]">New PIN for {newPin.name}</p>
+          <p className="mt-1 text-xs text-[var(--fg-muted)]">
+            Give them this PIN now — it is only shown once. They sign in with {newPin.identifier || "their ID"} and this PIN, then choose their own.
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <code className="rounded bg-[var(--surface-2)] px-2 py-1 font-mono text-lg tracking-widest text-[var(--fg)]">{newPin.pin}</code>
+            <button type="button" className={buttonGhost} onClick={() => { navigator.clipboard?.writeText(newPin.pin); toast("success", "Copied."); }}>
+              <Copy className="h-4 w-4" />
+              Copy
+            </button>
+            <button type="button" className={buttonGhost} onClick={() => setNewPin(null)}>Done</button>
+          </div>
+        </div>
+      )}
       <Table
         rows={rows}
         loading={people.loading && !people.data}
@@ -1568,7 +1625,9 @@ function PeopleDirectoryCard() {
           {
             label: "Status",
             render: (p) => (
-              <Badge tone={p.effectiveStatus === "ACTIVE" ? "green" : "amber"}>{humanize(p.effectiveStatus)}</Badge>
+              <Badge tone={p.effectiveStatus === "ACTIVE" ? "green" : p.effectiveStatus === "LOCKED" || p.effectiveStatus === "EXPIRED" ? "red" : "amber"}>
+                {humanize(p.effectiveStatus)}
+              </Badge>
             ),
           },
           {
@@ -1581,32 +1640,63 @@ function PeopleDirectoryCard() {
             render: (p) => {
               const isStaff = p.category === "STAFF" || p.groupCode === "staff";
               const hasStaffId = p.identifiers.some((i) => i.type === "STAFF");
-              if (dating?.id === p.id) {
+              const action = editing?.id === p.id ? editing.action : null;
+              const cancel = (
+                <button type="button" disabled={busy} onClick={close} className={buttonGhost}>
+                  Cancel
+                </button>
+              );
+              if (action === "date") {
                 return (
                   <div className="flex flex-col items-end gap-2">
                     <label className="w-full text-left text-xs text-[var(--fg-muted)]">
-                      New end date for {p.fullName}
+                      {isStaff ? `New end date for ${p.fullName}` : `Graduation date for ${p.fullName}`}
                       <input
                         type="date"
                         className={field}
                         value={until}
                         onChange={(e) => setUntil(e.target.value)}
-                        aria-label={`New end date for ${p.fullName}`}
+                        aria-label={isStaff ? `New end date for ${p.fullName}` : `Graduation date for ${p.fullName}`}
                       />
                     </label>
-                    {isStaff && <p className="text-xs text-[var(--fg-muted)]">Staff access lasts at most one year.</p>}
+                    <p className="text-left text-xs text-[var(--fg-muted)]">
+                      {isStaff
+                        ? "Staff access lasts at most one year."
+                        : "Picked the wrong year when registering? Set the real date their course ends — they can sign in again straight away."}
+                    </p>
                     <div className="flex gap-2">
                       <button type="button" disabled={busy || !until} onClick={() => saveUntil(p)} className={button}>
                         Save date
                       </button>
-                      <button type="button" disabled={busy} onClick={() => { setDating(null); setUntil(""); }} className={buttonGhost}>
-                        Cancel
-                      </button>
+                      {cancel}
                     </div>
                   </div>
                 );
               }
-              if (moving?.id === p.id) {
+              if (action === "number") {
+                return (
+                  <div className="flex flex-col items-end gap-2">
+                    <label className="w-full text-left text-xs text-[var(--fg-muted)]">
+                      Correct registration number for {p.fullName}
+                      <input
+                        className={field}
+                        value={number}
+                        maxLength={128}
+                        onChange={(e) => setNumber(e.target.value)}
+                        aria-label={`Correct registration number for ${p.fullName}`}
+                      />
+                    </label>
+                    <p className="text-left text-xs text-[var(--fg-muted)]">They keep the same PIN. The old number stops working.</p>
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busy || !number.trim() || number.trim() === regNumber(p)} onClick={() => saveNumber(p)} className={button}>
+                        Save number
+                      </button>
+                      {cancel}
+                    </div>
+                  </div>
+                );
+              }
+              if (action === "group") {
                 return (
                   <div className="flex flex-col items-end gap-2">
                     {!hasStaffId && (
@@ -1624,24 +1714,38 @@ function PeopleDirectoryCard() {
                       <button type="button" disabled={busy || (!hasStaffId && !staffId.trim())} onClick={() => move(p, "staff")} className={button}>
                         Make staff
                       </button>
-                      <button type="button" disabled={busy} onClick={() => { setMoving(null); setStaffId(""); }} className={buttonGhost}>
-                        Cancel
-                      </button>
+                      {cancel}
                     </div>
                   </div>
                 );
               }
               return (
                 <div className="flex flex-wrap justify-end gap-2">
-                  <button type="button" disabled={busy} onClick={() => { setMoving(null); setDating(p); setUntil(p.accessUntil ?? ""); }} className={buttonGhost}>
-                    Change end date
+                  {p.effectiveStatus === "LOCKED" && (
+                    <button type="button" disabled={busy} onClick={() => unlock(p)} className={button}>
+                      Unlock
+                    </button>
+                  )}
+                  <button type="button" disabled={busy} onClick={() => open(p, "date")} className={p.effectiveStatus === "EXPIRED" ? button : buttonGhost}>
+                    {isStaff ? "Change end date" : "Change graduation date"}
+                  </button>
+                  {!isStaff && regNumber(p) && (
+                    <button type="button" disabled={busy} onClick={() => open(p, "number")} className={buttonGhost}>
+                      Change number
+                    </button>
+                  )}
+                  <button type="button" disabled={busy} onClick={() => resetPin(p)} className={buttonGhost}>
+                    Reset PIN
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => disconnect(p)} className={buttonGhost}>
+                    Disconnect
                   </button>
                   {isStaff ? (
                     <button type="button" disabled={busy} onClick={() => move(p, "student")} className={buttonGhost}>
                       Move to students
                     </button>
                   ) : (
-                    <button type="button" disabled={busy} onClick={() => { setDating(null); setMoving(p); setStaffId(""); }} className={buttonGhost}>
+                    <button type="button" disabled={busy} onClick={() => open(p, "group")} className={buttonGhost}>
                       Move to staff
                     </button>
                   )}

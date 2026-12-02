@@ -161,4 +161,33 @@ public class SchoolController {
         var tenant = schools.school(principal.getTenantId());
         return identity.setPersonAccessUntil(tenant.getId(), id, body.accessUntil(), principal.getName() + " (" + principal.getUsername() + ")");
     }
+
+    /** Corrects a student's registration number — typed wrong at registration or by IT. They sign in with the new number. */
+    public record PersonNumber(@NotBlank @Size(max = 128) String registrationNumber) {}
+
+    @PatchMapping("/people/{id}/registration-number")
+    public JsonNode changePersonNumber(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable String id, @Valid @RequestBody PersonNumber body) {
+        return identity.changePersonNumber(schools.school(principal.getTenantId()).getId(), id, body.registrationNumber(), decidedBy(principal));
+    }
+
+    /** A new one-time PIN for a person who forgot theirs. The owner sees it once to hand over; the person picks their own at next sign-in. */
+    @PostMapping("/people/{id}/reset-pin")
+    public JsonNode resetPersonPin(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable String id) {
+        return identity.resetPersonPin(schools.school(principal.getTenantId()).getId(), id, decidedBy(principal));
+    }
+
+    /** Lets a person locked out by too many wrong PINs try again straight away. */
+    @PostMapping("/people/{id}/unlock")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void unlockPerson(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable String id) {
+        identity.unlock(schools.school(principal.getTenantId()).getId(), id, decidedBy(principal));
+    }
+
+    /** Ends a person's WiFi sessions on every device, e.g. a stuck or lost phone. */
+    @PostMapping("/people/{id}/disconnect")
+    public JsonNode disconnectPerson(@AuthenticationPrincipal TenantPrincipal principal, @PathVariable String id) {
+        return identity.disconnectPerson(schools.school(principal.getTenantId()).getId(), id, decidedBy(principal));
+    }
+
+    private static String decidedBy(TenantPrincipal principal) { return principal.getName() + " (" + principal.getUsername() + ")"; }
 }

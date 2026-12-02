@@ -57,6 +57,15 @@ public class IdentityClient {
         return call("GET", school(tenantId, "/people?query=" + URLEncoder.encode(query == null ? "" : query, StandardCharsets.UTF_8) + "&page=" + page + "&size=20"), null);
     }
     public void unlock(long tenantId, String personId) { call("POST", school(tenantId, "/people/" + URLEncoder.encode(personId, StandardCharsets.UTF_8) + "/unlock"), null); }
+    /** The tenant owner unlocking a person; {@code decidedBy} names them in the school's activity log. */
+    public void unlock(long tenantId, String personId, String decidedBy) { call("POST", person(tenantId, personId, "/unlock"), Map.of("decidedBy", decidedBy)); }
+    /** Gives the person a new one-time PIN; the response's {@code pin} is shown to the owner once, to hand over. */
+    public JsonNode resetPersonPin(long tenantId, String personId, String decidedBy) { return call("POST", person(tenantId, personId, "/reset-pin"), Map.of("decidedBy", decidedBy)); }
+    public JsonNode disconnectPerson(long tenantId, String personId, String decidedBy) { return call("POST", person(tenantId, personId, "/disconnect"), Map.of("decidedBy", decidedBy)); }
+    /** Corrects a student's registration number; they sign in with the new one (same PIN) and the old one stops working. */
+    public JsonNode changePersonNumber(long tenantId, String personId, String registrationNumber, String decidedBy) {
+        return call("PATCH", person(tenantId, personId, "/registration-number"), Map.of("registrationNumber", registrationNumber.trim(), "decidedBy", decidedBy));
+    }
     public JsonNode setPersonGroup(long tenantId, String personId, String groupCode, String staffId, String decidedBy) {
         var body = new java.util.HashMap<String, Object>();
         body.put("groupCode", groupCode);
@@ -128,6 +137,7 @@ public class IdentityClient {
     }
 
     private static String school(long tenantId, String suffix) { return BASE_PATH + "/" + tenantId + suffix; }
+    private static String person(long tenantId, String personId, String suffix) { return school(tenantId, "/people/" + URLEncoder.encode(personId, StandardCharsets.UTF_8) + suffix); }
 
     private JsonNode call(String method, String pathAndQuery, Object payload) {
         if (!configured()) throw new IdentityException(503, "IDENTITY_NOT_CONFIGURED", "The school identity system is not configured.", null);
