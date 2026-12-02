@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import api from "@/lib/api";
 import { ArrowLeftRight, CalendarClock, CheckCircle, Copy, GraduationCap, IdCard, KeyRound, Lock, LockOpen, ShieldCheck, Ticket, Unplug, UserPlus, Users, WarningCircle, XCircle } from "@/components/icons";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
@@ -30,6 +32,7 @@ interface Settings {
   tetheringProtection?: "OFF" | "LOG" | "BLOCK";
 }
 interface SchoolSummary {
+  pendingRegistrations?: number;
   name: string;
   active: boolean;
   students: number;
@@ -171,8 +174,69 @@ function formatCapMb(mb: number | null | undefined) {
   return mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb.toLocaleString()} MB`;
 }
 
-export default function SchoolPage() {
+const TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "people", label: "People" },
+  { key: "connected", label: "Connected now" },
+  { key: "visitors", label: "Visitors" },
+  { key: "settings", label: "Settings" },
+] as const;
+type Tab = (typeof TABS)[number]["key"];
+
+export default function SchoolPageRoute() {
+  // useSearchParams needs a Suspense boundary so the page can still be prerendered.
+  return (
+    <Suspense>
+      <SchoolPage />
+    </Suspense>
+  );
+}
+
+/** Page-level tabs. Scrolls sideways on phones instead of wrapping; the active tab lives in ?tab= so links and refreshes keep it. */
+function PageTabs({ value, onChange, counts, attention }: { value: Tab; onChange: (tab: Tab) => void; counts: Partial<Record<Tab, number>>; attention: Tab[] }) {
+  return (
+    <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0" >
+      <div role="tablist" aria-label="School sections" className="flex min-w-max gap-1 border-b border-[var(--border)]">
+        {TABS.map((t) => {
+          const active = value === t.key;
+          const count = counts[t.key];
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              id={`school-tab-${t.key}`}
+              aria-selected={active}
+              aria-controls={`school-panel-${t.key}`}
+              onClick={() => onChange(t.key)}
+              className={`-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition ${
+                active ? "border-[var(--accent)] text-[var(--fg)]" : "border-transparent text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+            >
+              {t.label}
+              {!!count && (
+                <span className={`num rounded-full px-1.5 text-[11px] font-semibold leading-[18px] ${
+                  attention.includes(t.key) ? "bg-[var(--status-warn)]/15 text-[var(--status-warn)]" : "bg-[var(--fill)] text-[var(--fg-muted)]"
+                }`}>
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SchoolPage() {
   const toast = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const requested = params.get("tab");
+  const tab: Tab = TABS.some((t) => t.key === requested) ? (requested as Tab) : "overview";
+  const setTab = (next: Tab) => router.replace(next === "overview" ? pathname : `${pathname}?tab=${next}`, { scroll: false });
   const overview = useApi<Overview>("/api/school");
   const exceptions = useApi<StaffException[]>("/api/school/staff-exceptions?status=PENDING");
   const passes = useApi<Page<VisitorPass>>("/api/school/visitor-passes");
@@ -211,285 +275,325 @@ export default function SchoolPage() {
     ? "Visitors switched off"
     : `${settings.visitorRateLimit || "Unlimited speed"} · ${formatCapMb(settings.visitorDataCapMb)}/pass`;
 
+  const pendingRegistrations = school?.pendingRegistrations ?? 0;
+  const waiting = (school?.pendingStaffExceptions ?? 0) + pendingRegistrations;
+
   return (
     <PageContainer>
       <PageHeader
         title="School"
-        description="Monitor student, staff and visitor bandwidth, and control speed limits and data caps for free school groups."
+        description="Watch school WiFi usage, fix students' and staff sign-in problems, and set the free-access rules."
+        meta={school && (
+          <>
+            <span className="font-medium text-[var(--fg-body)]">{school.name}</span>
+            <Badge tone={school.active ? "green" : "red"} dot>{school.active ? "Active" : "Paused"}</Badge>
+            <span>{school.students.toLocaleString()} students · {school.staff.toLocaleString()} staff</span>
+          </>
+        )}
       />
       {overview.error && <ErrorNotice text={`Couldn't load the school: ${overview.error}`} />}
       {school && !school.active && (
         <ErrorNotice text="This school is paused by AirPairy. Students and staff can't sign in until it is reactivated." />
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <StatCard
-          label="Connected devices now"
-          value={liveSessions.loading && !liveSessions.data ? "—" : connected.length.toLocaleString()}
-          icon={<CheckCircle />}
-          tone="green"
-          loading={liveSessions.loading && !liveSessions.data}
-          hint={`${connectedStudents} student · ${connectedStaff} staff · ${connectedVisitors} visitor${connectedCustomers ? ` · ${connectedCustomers} walk-in` : ""}`}
-        />
-        <StatCard
-          label="Students"
-          value={school?.students.toLocaleString() ?? "—"}
-          icon={<GraduationCap />}
-          loading={overview.loading}
-          hint={
-            settings?.studentFreeEnabled && (settings?.studentDailyFreeMb ?? 0) > 0
-              ? `${formatCapMb(settings.studentDailyFreeMb)}/day free study data + paid packages`
-              : "Pay for packages as usual"
-          }
-        />
-        <StatCard
-          label="Staff with free access"
-          value={school?.staff.toLocaleString() ?? "—"}
-          icon={<Users />}
-          tone={staffEnabled ? "default" : "amber"}
-          loading={overview.loading}
-          hint={staffSummary}
-        />
-        <StatCard
-          label="Visitor passes today"
-          value={school ? `${school.visitorPassesToday}${settings?.visitorsEnabled ? ` / ${settings.visitorDailyCap}` : ""}` : "—"}
-          icon={<Ticket />}
-          loading={overview.loading}
-          hint={visitorSummary}
-        />
-        <StatCard
-          label="Waiting for you"
-          value={school?.pendingStaffExceptions.toLocaleString() ?? "—"}
-          icon={<CheckCircle />}
-          loading={overview.loading}
-          hint="Staff exception requests"
-        />
-      </div>
+      <PageTabs value={tab} onChange={setTab} counts={{ overview: waiting, connected: connected.length || undefined }} attention={["overview"]} />
 
-      {/* School Bandwidth & Group Usage Monitor */}
-      <SchoolBandwidthMonitor
-        usage={usage.data}
-        loading={usage.loading}
-        period={usagePeriod}
-        onPeriod={setUsagePeriod}
-        settings={settings}
-        connected={connected}
-      />
-
-      {/* Self-service Free Access & Bandwidth Controls + Staff Exception Approvals */}
-      <div className="grid gap-6 lg:grid-cols-3 lg:items-start">
-        <div className="lg:col-span-2">
-          {overview.data && (
-            <SettingsCard
-              key={JSON.stringify(overview.data.settings)}
-              settings={overview.data.settings}
-              onSaved={() => {
-                overview.load();
-                passes.load();
-                liveSessions.load();
-                usage.load();
-              }}
+      <div role="tabpanel" id={`school-panel-${tab}`} aria-labelledby={`school-tab-${tab}`} className="space-y-6">
+        {tab === "overview" && (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
+              <StatCard
+                label="Connected devices now"
+                value={liveSessions.loading && !liveSessions.data ? "—" : connected.length.toLocaleString()}
+                icon={<CheckCircle />}
+                tone="green"
+                loading={liveSessions.loading && !liveSessions.data}
+                hint={`${connectedStudents} student · ${connectedStaff} staff · ${connectedVisitors} visitor${connectedCustomers ? ` · ${connectedCustomers} walk-in` : ""}`}
+              />
+              <StatCard
+                label="Students"
+                value={school?.students.toLocaleString() ?? "—"}
+                icon={<GraduationCap />}
+                loading={overview.loading}
+                hint={
+                  settings?.studentFreeEnabled && (settings?.studentDailyFreeMb ?? 0) > 0
+                    ? `${formatCapMb(settings.studentDailyFreeMb)}/day free study data + paid packages`
+                    : "Pay for packages as usual"
+                }
+              />
+              <StatCard
+                label="Staff with free access"
+                value={school?.staff.toLocaleString() ?? "—"}
+                icon={<Users />}
+                tone={staffEnabled ? "default" : "amber"}
+                loading={overview.loading}
+                hint={staffSummary}
+              />
+              <StatCard
+                label="Visitor passes today"
+                value={school ? `${school.visitorPassesToday}${settings?.visitorsEnabled ? ` / ${settings.visitorDailyCap}` : ""}` : "—"}
+                icon={<Ticket />}
+                loading={overview.loading}
+                hint={visitorSummary}
+              />
+              <StatCard
+                label="Waiting for you"
+                value={school ? waiting.toLocaleString() : "—"}
+                icon={<CheckCircle />}
+                tone={waiting > 0 ? "amber" : "default"}
+                loading={overview.loading}
+                hint={`${school?.pendingStaffExceptions ?? 0} staff exception${school?.pendingStaffExceptions === 1 ? "" : "s"} · ${pendingRegistrations} registration${pendingRegistrations === 1 ? "" : "s"}`}
+              />
+            </div>
+            <Card title="Needs your attention" description="Decisions waiting for you. Everything else runs on its own." bodyClassName="">
+              {pendingRegistrations > 0 && (
+                <div className="flex flex-col gap-3 border-b border-[var(--border)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-sm font-medium text-[var(--fg)]">
+                      {pendingRegistrations} student registration{pendingRegistrations === 1 ? "" : "s"} waiting for approval
+                    </p>
+                    <p className="mt-0.5 text-xs text-[var(--fg-muted)]">Normally the IT office approves these — you can stand in when they are busy.</p>
+                  </div>
+                  <Link href="/dashboard/school/registrations" className={`${button} self-start sm:self-auto`}>
+                    Review registrations
+                  </Link>
+                </div>
+              )}
+              {exceptions.error ? (
+                <p className="p-5 text-sm text-red-600">{exceptions.error}</p>
+              ) : exceptions.data?.length ? (
+                <div>
+                  <p className="px-5 pt-4 text-xs font-semibold uppercase tracking-wide text-[var(--fg-muted)]">Staff exception requests</p>
+                  <ul className="divide-y divide-[var(--border)]">
+                    {exceptions.data.map((request) => (
+                      <ExceptionRow
+                        key={request.id}
+                        request={request}
+                        now={now}
+                        onDecided={() => {
+                          exceptions.load();
+                          overview.load();
+                        }}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ) : !pendingRegistrations && (
+                <p className="flex items-center gap-2 px-5 py-4 text-sm text-[var(--fg-muted)]">
+                  <CheckCircle className="h-4 w-4 text-[var(--status-good)]" aria-hidden />
+                  {exceptions.loading || overview.loading ? "Checking…" : "All clear — nothing is waiting for you."}
+                </p>
+              )}
+            </Card>
+            <SchoolBandwidthMonitor
+              usage={usage.data}
+              loading={usage.loading}
+              period={usagePeriod}
+              onPeriod={setUsagePeriod}
+              settings={settings}
+              connected={connected}
             />
-          )}
-        </div>
-        <div className="space-y-6">
-        <Card
-          title="Staff exception requests"
-          description="Former students can only get free staff access if you approve. You see only what you need to decide."
-          bodyClassName=""
-        >
-          {exceptions.error ? (
-            <p className="p-5 text-sm text-red-600">{exceptions.error}</p>
-          ) : !exceptions.data?.length ? (
-            <p className="p-5 text-sm text-[var(--fg-muted)]">
-              {exceptions.loading ? "Loading…" : "Nothing waiting for your decision."}
-            </p>
-          ) : (
-            <ul className="divide-y divide-[var(--border)]">
-              {exceptions.data.map((request) => (
-                <ExceptionRow
-                  key={request.id}
-                  request={request}
-                  now={now}
-                  onDecided={() => {
-                    exceptions.load();
-                    overview.load();
-                  }}
-                />
-              ))}
-            </ul>
-          )}
-        </Card>
-        <ItAccountsCard accounts={school?.itAdmins} loading={overview.loading} now={now} onChanged={overview.load} />
-        <NetworkSizeCard />
-        </div>
-      </div>
+          </>
+        )}
 
-      {/* People directory — owner can fix group placement mistakes themselves */}
-      <PeopleDirectoryCard />
+        {tab === "people" && <PeopleDirectoryCard />}
 
-      {/* Live Connected Devices with Speed, Data Usage, Cap Progress & Disconnect Action */}
-      <Card
-        title="Live connected devices"
-        description="Every device currently connected on the school network, how much data it has used, its speed/data limit, and a one-click disconnect."
-        bodyClassName=""
-      >
-        <Table
-          rows={connected}
-          loading={liveSessions.loading && !liveSessions.data}
-          rowKey={(s) => String(s.radAcctId || s.username)}
-          searchPlaceholder="Search name, voucher, category, MAC or IP…"
-          emptyIcon={<Users />}
-          emptyTitle="No devices connected right now"
-          emptyDescription="Devices appear here as students, staff, visitors or customers sign in."
-          columns={[
-            {
-              label: "Category",
-              render: (s) => (
-                <Badge tone={CAT_TONE[s.category || "PAID_CUSTOMER"] ?? "slate"} dot>
-                  {s.categoryLabel || "Paid Customer"}
-                </Badge>
-              ),
-            },
-            {
-              label: "Voucher / Plan",
-              render: (s) => (
-                <span className="block">
-                  <span className="font-mono text-xs font-semibold text-[var(--fg)]">{s.username}</span>
-                  {s.personName && <span className="block text-xs font-medium text-[var(--fg)]">{s.personName}</span>}
-                  <span className="block text-xs text-[var(--fg-muted)]">{s.packageName || "WiFi access"}</span>
-                </span>
-              ),
-            },
-            {
-              label: "Data used",
-              render: (s) => {
-                const used = Number(s.totalOctets || 0);
-                const capMb =
-                  s.category === "STAFF"
-                    ? settings?.staffDailyDataCapMb
-                    : s.category === "VISITOR"
-                    ? settings?.visitorDataCapMb
-                    : null;
-                const capBytes = capMb && capMb > 0 ? capMb * 1024 * 1024 : null;
-                const pct = capBytes ? Math.min(100, Math.round((used / capBytes) * 100)) : null;
-                return (
-                  <span className="block min-w-[8rem]">
-                    <span className="num block text-xs font-semibold text-[var(--fg)]">
-                      {bytes(used)}
-                      {capBytes ? <span className="font-normal text-[var(--fg-muted)]"> / {formatCapMb(capMb)}</span> : null}
-                    </span>
-                    <span className="num block text-[11px] text-[var(--fg-muted)]">
-                      ↓ {bytes(s.acctOutputOctets || 0)} · ↑ {bytes(s.acctInputOctets || 0)}
-                    </span>
-                    {pct != null && (
-                      <span className="mt-1 block h-1.5 w-28 overflow-hidden rounded-full bg-[var(--fill)]">
-                        <span
-                          className="block h-full rounded-full"
-                          style={{
-                            width: `${pct}%`,
-                            background: pct >= 90 ? "var(--status-bad)" : pct >= 70 ? "var(--status-warn)" : "var(--chart-1)",
-                          }}
-                        />
-                      </span>
-                    )}
-                  </span>
-                );
+        {tab === "connected" && (
+          <Card
+            title="Connected now"
+            description="Every device on the school network right now: how much data it has used, its speed or data limit, and a one-click disconnect. Refreshes every 15 seconds."
+            action={connected.length > 0 ? (
+              <span className="text-xs text-[var(--fg-muted)]">
+                {connectedStudents} student · {connectedStaff} staff · {connectedVisitors} visitor{connectedCustomers ? ` · ${connectedCustomers} walk-in` : ""}
+              </span>
+            ) : undefined}
+            bodyClassName=""
+          >
+          <Table
+            bare
+            rows={connected}
+            loading={liveSessions.loading && !liveSessions.data}
+            rowKey={(s) => String(s.radAcctId || s.username)}
+            searchPlaceholder="Search name, voucher, category, MAC or IP…"
+            emptyIcon={<Users />}
+            emptyTitle="No devices connected right now"
+            emptyDescription="Devices appear here as students, staff, visitors or customers sign in."
+            columns={[
+              {
+                label: "Category",
+                render: (s) => (
+                  <Badge tone={CAT_TONE[s.category || "PAID_CUSTOMER"] ?? "slate"} dot>
+                    {s.categoryLabel || "Paid Customer"}
+                  </Badge>
+                ),
               },
-            },
-            {
-              label: "Speed limit",
-              hideBelow: "sm",
-              render: (s) => (
-                <span className="font-mono text-xs text-[var(--fg-body)]">
-                  {s.rateLimit || "Unlimited"}
-                </span>
-              ),
-            },
-            {
-              label: "Device MAC & IP",
-              hideBelow: "md",
-              render: (s) => (
-                <span className="block font-mono text-xs">
-                  <span className="block text-[var(--fg)]">{s.callingStationId || "—"}</span>
-                  <span className="block text-[var(--fg-muted)]">{s.framedIpAddress || "—"}</span>
-                </span>
-              ),
-            },
-            {
-              label: "Action",
-              align: "right",
-              render: (s) => (
-                <button
-                  type="button"
-                  disabled={disconnecting === s.username}
-                  onClick={() => kickSession(s.username)}
-                  className={`${buttonGhost} !px-2.5 !py-1 text-xs`}
-                >
-                  {disconnecting === s.username ? "Disconnecting…" : "Disconnect"}
-                </button>
-              ),
-            },
-          ]}
-        />
-      </Card>
-
-      <Card
-        title="Visitor passes"
-        description="Every pass the school's IT staff have issued. Codes are never shown here."
-        bodyClassName=""
-      >
-        <Table
-          rows={passes.data?.content ?? []}
-          loading={passes.loading}
-          rowKey={(p) => p.id}
-          searchPlaceholder="Search visitor, phone or reason…"
-          emptyIcon={<Ticket />}
-          emptyTitle="No visitor passes yet"
-          emptyDescription={
-            overview.data?.settings.visitorsEnabled
-              ? "Passes appear here as the school issues them."
-              : "Switch visitors on to let the school issue passes."
-          }
-          columns={[
-            {
-              label: "Visitor",
-              render: (p) => (
-                <span className="block min-w-0">
-                  <span className="block font-medium text-[var(--fg)]">{p.fullName}</span>
-                  <span className="block text-xs text-[var(--fg-muted)]">
-                    {p.phone} · {p.reason}
+              {
+                label: "Voucher / Plan",
+                render: (s) => (
+                  <span className="block">
+                    <span className="font-mono text-xs font-semibold text-[var(--fg)]">{s.username}</span>
+                    {s.personName && <span className="block text-xs font-medium text-[var(--fg)]">{s.personName}</span>}
+                    <span className="block text-xs text-[var(--fg-muted)]">{s.packageName || "WiFi access"}</span>
                   </span>
-                </span>
-              ),
-            },
-            {
-              label: "Issued by",
-              hideBelow: "md",
-              render: (p) => (
-                <span className="text-xs">
-                  {p.issuedBy}
-                  <span className="block text-[var(--fg-muted)]">{relativeTime(p.issuedAt, now)}</span>
-                </span>
-              ),
-            },
-            {
-              label: "Valid until",
-              hideBelow: "sm",
-              render: (p) => <span className="text-xs">{new Date(p.expiresAt).toLocaleString()}</span>,
-            },
-            {
-              label: "Status",
-              render: (p) => (
-                <Badge tone={PASS_TONE[p.status] ?? "slate"} dot>
-                  {humanize(p.status === "REVOKED" ? "CANCELLED" : p.status)}
-                </Badge>
-              ),
-              align: "right",
-            },
-          ]}
-        />
-      </Card>
+                ),
+              },
+              {
+                label: "Data used",
+                render: (s) => {
+                  const used = Number(s.totalOctets || 0);
+                  const capMb =
+                    s.category === "STAFF"
+                      ? settings?.staffDailyDataCapMb
+                      : s.category === "VISITOR"
+                      ? settings?.visitorDataCapMb
+                      : null;
+                  const capBytes = capMb && capMb > 0 ? capMb * 1024 * 1024 : null;
+                  const pct = capBytes ? Math.min(100, Math.round((used / capBytes) * 100)) : null;
+                  return (
+                    <span className="block min-w-[8rem]">
+                      <span className="num block text-xs font-semibold text-[var(--fg)]">
+                        {bytes(used)}
+                        {capBytes ? <span className="font-normal text-[var(--fg-muted)]"> / {formatCapMb(capMb)}</span> : null}
+                      </span>
+                      <span className="num block text-[11px] text-[var(--fg-muted)]">
+                        ↓ {bytes(s.acctOutputOctets || 0)} · ↑ {bytes(s.acctInputOctets || 0)}
+                      </span>
+                      {pct != null && (
+                        <span className="mt-1 block h-1.5 w-28 overflow-hidden rounded-full bg-[var(--fill)]">
+                          <span
+                            className="block h-full rounded-full"
+                            style={{
+                              width: `${pct}%`,
+                              background: pct >= 90 ? "var(--status-bad)" : pct >= 70 ? "var(--status-warn)" : "var(--chart-1)",
+                            }}
+                          />
+                        </span>
+                      )}
+                    </span>
+                  );
+                },
+              },
+              {
+                label: "Speed limit",
+                hideBelow: "sm",
+                render: (s) => (
+                  <span className="font-mono text-xs text-[var(--fg-body)]">
+                    {s.rateLimit || "Unlimited"}
+                  </span>
+                ),
+              },
+              {
+                label: "Device MAC & IP",
+                hideBelow: "md",
+                render: (s) => (
+                  <span className="block font-mono text-xs">
+                    <span className="block text-[var(--fg)]">{s.callingStationId || "—"}</span>
+                    <span className="block text-[var(--fg-muted)]">{s.framedIpAddress || "—"}</span>
+                  </span>
+                ),
+              },
+              {
+                label: "Action",
+                align: "right",
+                render: (s) => (
+                  <button
+                    type="button"
+                    disabled={disconnecting === s.username}
+                    onClick={() => kickSession(s.username)}
+                    className={`${buttonGhost} !px-2.5 !py-1 text-xs`}
+                  >
+                    {disconnecting === s.username ? "Disconnecting…" : "Disconnect"}
+                  </button>
+                ),
+              },
+            ]}
+          />
+          </Card>
+        )}
+
+        {tab === "visitors" && (
+          <Card
+            title="Visitor passes"
+            description={settings?.visitorsEnabled
+              ? `Every pass the school's IT staff have issued (codes are never shown here). ${visitorSummary}.`
+              : "Visitor passes are switched off. Turn them on under Settings → Visitor passes."}
+            bodyClassName=""
+          >
+          <Table
+            bare
+            rows={passes.data?.content ?? []}
+            loading={passes.loading}
+            rowKey={(p) => p.id}
+            searchPlaceholder="Search visitor, phone or reason…"
+            emptyIcon={<Ticket />}
+            emptyTitle="No visitor passes yet"
+            emptyDescription={
+              overview.data?.settings.visitorsEnabled
+                ? "Passes appear here as the school issues them."
+                : "Switch visitors on to let the school issue passes."
+            }
+            columns={[
+              {
+                label: "Visitor",
+                render: (p) => (
+                  <span className="block min-w-0">
+                    <span className="block font-medium text-[var(--fg)]">{p.fullName}</span>
+                    <span className="block text-xs text-[var(--fg-muted)]">
+                      {p.phone} · {p.reason}
+                    </span>
+                  </span>
+                ),
+              },
+              {
+                label: "Issued by",
+                hideBelow: "md",
+                render: (p) => (
+                  <span className="text-xs">
+                    {p.issuedBy}
+                    <span className="block text-[var(--fg-muted)]">{relativeTime(p.issuedAt, now)}</span>
+                  </span>
+                ),
+              },
+              {
+                label: "Valid until",
+                hideBelow: "sm",
+                render: (p) => <span className="text-xs">{new Date(p.expiresAt).toLocaleString()}</span>,
+              },
+              {
+                label: "Status",
+                render: (p) => (
+                  <Badge tone={PASS_TONE[p.status] ?? "slate"} dot>
+                    {humanize(p.status === "REVOKED" ? "CANCELLED" : p.status)}
+                  </Badge>
+                ),
+                align: "right",
+              },
+            ]}
+          />
+          </Card>
+        )}
+
+        {tab === "settings" && (
+          <>
+            {overview.data && (
+              <SettingsCard
+                key={JSON.stringify(overview.data.settings)}
+                settings={overview.data.settings}
+                onSaved={() => {
+                  overview.load();
+                  passes.load();
+                  liveSessions.load();
+                  usage.load();
+                }}
+              />
+            )}
+            <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+              <ItAccountsCard accounts={school?.itAdmins} loading={overview.loading} now={now} onChanged={overview.load} />
+              <NetworkSizeCard />
+            </div>
+          </>
+        )}
+      </div>
 
       {overview.data?.dashboardUrl && (
         <p className="text-xs text-[var(--fg-muted)]">
@@ -754,8 +858,25 @@ function SettingsCard({ settings, onSaved }: { settings: Settings; onSaved: () =
       description="Control daily free study MBs & allowed websites for students, staff free WiFi & allowed/blocked apps, visitor passes, and hotspot sharing."
     >
       <form onSubmit={save} className="space-y-6">
+        <nav aria-label="Settings sections" className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {[
+            ["settings-study", "Student study data"],
+            ["settings-staff", "Staff WiFi"],
+            ["settings-visitors", "Visitor passes"],
+            ["settings-hotspot", "Hotspot sharing"],
+          ].map(([id, name]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              className="whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--fg-body)] transition hover:border-[var(--accent)] hover:text-[var(--fg)]"
+            >
+              {name}
+            </button>
+          ))}
+        </nav>
         {/* 1. Student Daily Free Study Data + Allowed Study Websites */}
-        <div className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
+        <div id="settings-study" className="space-y-4 scroll-mt-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--fg)]">
@@ -891,7 +1012,7 @@ function SettingsCard({ settings, onSaved }: { settings: Settings; onSaved: () =
         </div>
 
         {/* 2. Staff Controls Section + Website & App Access Policy */}
-        <div className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
+        <div id="settings-staff" className="space-y-4 scroll-mt-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--fg)]">2. School Staff Free WiFi &amp; App Filtering</h3>
@@ -1068,7 +1189,7 @@ function SettingsCard({ settings, onSaved }: { settings: Settings; onSaved: () =
         </div>
 
         {/* 3. Visitor Pass Controls Section */}
-        <div className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
+        <div id="settings-visitors" className="space-y-4 scroll-mt-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--fg)]">3. School Visitor Passes</h3>
@@ -1178,7 +1299,7 @@ function SettingsCard({ settings, onSaved }: { settings: Settings; onSaved: () =
         </div>
 
         {/* 4. Anti-Hotspot / Anti-Tethering Protection Section */}
-        <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
+        <div id="settings-hotspot" className="space-y-3 scroll-mt-4 rounded-xl border border-[var(--border)] bg-[var(--subtle)] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[var(--fg)]">
@@ -1227,7 +1348,8 @@ function SettingsCard({ settings, onSaved }: { settings: Settings; onSaved: () =
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4 sm:flex-row sm:items-center sm:justify-between">
+        {/* Stays in view while scrolling the long form, so saving never means scrolling to the end. */}
+        <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col gap-3 rounded-b-xl border-t border-[var(--border)] bg-[var(--surface)]/95 px-5 py-3.5 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
           <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-body)]">
             <input
               type="checkbox"
