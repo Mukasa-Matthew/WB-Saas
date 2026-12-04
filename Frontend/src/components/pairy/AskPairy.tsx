@@ -30,6 +30,12 @@ const STARTERS = [
 const chatKey = (tenantId: number) => `ask-airpairy:${tenantId}`;
 const greetKey = (tenantId: number) => `pairy-greeted:${tenantId}`;
 const subscribeNothing = () => () => {};
+const PHONE = "(max-width: 639px)";
+const subscribePhone = (cb: () => void) => {
+  const mq = window.matchMedia(PHONE);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
 const kampalaToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Kampala" }).format(new Date());
 
 function loadTurns(key: string): Turn[] {
@@ -54,11 +60,18 @@ export function AskPairy() {
   const { data: status } = useApi<Status>("/api/assistant/status");
   const [open, setOpen] = useState(false);
   const [greeting, setGreeting] = useState(false);
+  const [greetingPaused, setGreetingPaused] = useState(false);
+  const isPhone = useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
   // False on the server and during hydration, true in the browser: the portal needs document.body.
   const mounted = useSyncExternalStore(subscribeNothing, () => true, () => false);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const tenantId = user?.tenantId;
-  const hidden = !status?.enabled || !tenantId || pathname.startsWith("/dashboard/vouchers/print");
+  const onPrintPage = pathname.startsWith("/dashboard/vouchers/print");
+  const hidden = !status?.enabled || !tenantId || onPrintPage;
+  // Leaving for a page without Pairy closes it, so it never pops back open on return.
+  if (open && (onPrintPage || status?.enabled === false)) setOpen(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   // The old /dashboard/assistant link lands here with ?pairy=open: open once, then tidy the URL.
   const wantsOpen = params.get("pairy") === "open";
@@ -85,10 +98,46 @@ export function AskPairy() {
     return () => clearTimeout(show);
   }, [hidden, open, tenantId]);
   useEffect(() => {
-    if (!greeting) return;
+    if (!greeting || greetingPaused) return;
     const hide = setTimeout(() => setGreeting(false), GREETING_MS);
     return () => clearTimeout(hide);
-  }, [greeting]);
+  }, [greeting, greetingPaused]);
+
+  // While Pairy is on the page, the page keeps room at the bottom so Pairy never covers its buttons.
+  const visible = !hidden && !!status && mounted;
+  useEffect(() => {
+    if (!visible) return;
+    const main = document.querySelector<HTMLElement>("main.main-scroll");
+    if (!main) return;
+    const before = main.style.paddingBottom;
+    main.style.paddingBottom = isPhone ? "104px" : "128px";
+    return () => { main.style.paddingBottom = before; };
+  }, [visible, isPhone, pathname]);
+
+  // Pages with a sticky save bar mark it data-sticky-actions: Pairy and its greeting step up above it.
+  const [raised, setRaised] = useState(false);
+  useEffect(() => {
+    if (!visible) return;
+    const check = () => setRaised(!!document.querySelector("[data-sticky-actions]"));
+    check();
+    const watcher = new MutationObserver(check);
+    watcher.observe(document.body, { childList: true, subtree: true });
+    return () => watcher.disconnect();
+  }, [visible]);
+
+  // On phones the chat is a full-screen sheet: lock the page behind it and keep focus inside.
+  useEffect(() => {
+    if (!open || !isPhone) return;
+    const others = [...document.body.children].filter((el) => el !== rootRef.current && el.tagName !== "SCRIPT") as HTMLElement[];
+    const wasInert = others.map((el) => el.inert);
+    others.forEach((el) => { el.inert = true; });
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      others.forEach((el, i) => { el.inert = wasInert[i]; });
+      document.body.style.overflow = overflow;
+    };
+  }, [open, isPhone]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -96,21 +145,30 @@ export function AskPairy() {
   }, []);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    // Only Pairy's own Esc: a page dialog or search field keeps its Esc.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as Node | null;
+      const inPairy = !t || t === document.body || panelRef.current?.contains(t) || launcherRef.current?.contains(t);
+      if (inPairy) close();
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, close]);
 
-  if (hidden || !tenantId || !status || !mounted) return null;
+  if (!visible || !tenantId || !status) return null;
 
   // Rendered on <body>: the dashboard's animated content area would otherwise pin "fixed" to itself.
   return createPortal(
-    <div className="print:hidden">
+    <div ref={rootRef} data-pairy-root="" className="print:hidden">
       {greeting && !open && (
-        <div className={`${pairyStyles.pop} fixed bottom-9 right-[104px] z-40 w-48 rounded-2xl rounded-br-md bg-white px-3.5 py-2.5 text-[12.5px] text-slate-900 shadow-[0_12px_30px_rgba(2,6,23,.35)] ring-1 ring-slate-900/5 max-sm:right-[78px] max-sm:bottom-7`}>
+        <div role="status" onMouseEnter={() => setGreetingPaused(true)} onMouseLeave={() => setGreetingPaused(false)}
+          onFocus={() => setGreetingPaused(true)} onBlur={() => setGreetingPaused(false)}
+          style={raised ? { bottom: 118 } : undefined}
+          className={`${pairyStyles.pop} fixed bottom-9 right-[104px] z-40 w-52 rounded-2xl rounded-br-md bg-white px-3.5 py-2.5 text-[12.5px] text-slate-900 shadow-[0_12px_30px_rgba(2,6,23,.35)] ring-1 ring-slate-900/5 max-sm:right-[78px] max-sm:bottom-7`}>
           <button type="button" onClick={() => setGreeting(false)} aria-label="Dismiss greeting"
-            className="absolute right-1.5 top-1 rounded px-1 text-xs text-slate-400 hover:text-slate-600">×</button>
-          <button type="button" onClick={() => { setGreeting(false); setOpen(true); }} className="block text-left">
+            className="absolute right-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-sm text-slate-400 hover:bg-slate-100 hover:text-slate-600">×</button>
+          <button type="button" onClick={() => { setGreeting(false); setOpen(true); }} className="block pr-5 text-left">
             <span className="block text-[13px] font-semibold">Hi, I&apos;m Pairy 👋</span>
             <span className="block text-slate-600">Ask me about your business.</span>
           </button>
@@ -119,18 +177,22 @@ export function AskPairy() {
 
       <button ref={launcherRef} type="button" aria-label="Ask Pairy" aria-expanded={open}
         onClick={() => { setGreeting(false); setOpen((v) => !v); }}
-        className="fixed bottom-2 right-3 z-40 h-[104px] w-[84px] rounded-2xl transition-transform duration-150 hover:-translate-y-1 hover:scale-[1.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 max-sm:h-[80px] max-sm:w-[64px]">
+        style={raised ? { bottom: 88 } : undefined}
+        className={`fixed bottom-2 right-3 z-40 h-[104px] w-[84px] rounded-2xl transition-transform duration-150 hover:-translate-y-1 hover:scale-[1.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 max-sm:h-[80px] max-sm:w-[64px]`}>
         <PairyFull className="h-full w-full drop-shadow-[0_10px_18px_rgba(2,6,23,.45)]" />
         <span className="absolute right-2 top-5 h-3 w-3 rounded-full border-2 border-white bg-emerald-400 max-sm:right-auto max-sm:left-1 max-sm:top-4" aria-hidden />
       </button>
 
-      {open && <PairyPanel key={chatKey(tenantId)} storageKey={chatKey(tenantId)} status={status} ownerName={user?.name} onClose={close} />}
+      {/* Stays mounted while closed, so an answer arriving after closing (and the questions left) is kept. */}
+      <PairyPanel key={chatKey(tenantId)} ref={panelRef} open={open} modal={isPhone} storageKey={chatKey(tenantId)} status={status} ownerName={user?.name} onClose={close} />
     </div>,
     document.body,
   );
 }
 
-function PairyPanel({ storageKey: key, status, ownerName, onClose }: { storageKey: string; status: Status; ownerName?: string; onClose: () => void }) {
+function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onClose }: {
+  ref: React.Ref<HTMLElement>; open: boolean; modal: boolean; storageKey: string; status: Status; ownerName?: string; onClose: () => void;
+}) {
   const [turns, setTurns] = useState<Turn[]>(() => loadTurns(key));
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,7 +201,14 @@ function PairyPanel({ storageKey: key, status, ownerName, onClose }: { storageKe
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  // On open, focus the question box, or the panel itself when asking isn't possible right now.
+  useEffect(() => {
+    if (!open) return;
+    const input = inputRef.current;
+    if (input && !input.disabled) input.focus();
+    else dialogRef.current?.focus();
+  }, [open]);
   useEffect(() => {
     try { sessionStorage.setItem(key, JSON.stringify(turns)); } catch { /* storage blocked: chat still works */ }
   }, [key, turns]);
@@ -160,7 +229,10 @@ function PairyPanel({ storageKey: key, status, ownerName, onClose }: { storageKe
     try {
       // Answers can take a while when several figures are needed.
       const res = await api.post<Answer>("/api/assistant/chat", { messages: next }, { timeout: 70_000 });
-      setTurns([...next, { role: "assistant", text: res.data.reply }]);
+      const answered: Turn[] = [...next, { role: "assistant", text: res.data.reply }];
+      // Saved straight away too, so the answer survives even if this panel has gone (e.g. a print page).
+      try { sessionStorage.setItem(key, JSON.stringify(answered)); } catch { /* storage blocked */ }
+      setTurns(answered);
       setRemaining(res.data.remainingToday);
     } catch (e) {
       setTurns(turns); // take the question back out so the conversation stays in order
@@ -171,10 +243,13 @@ function PairyPanel({ storageKey: key, status, ownerName, onClose }: { storageKe
     }
   }
 
-  const firstName = ownerName?.split(" ")[0];
 
   return (
-    <section role="dialog" aria-modal="false" aria-labelledby="pairy-title"
+    <section role="dialog" aria-modal={modal ? "true" : "false"} aria-labelledby="pairy-title" hidden={!open} tabIndex={-1}
+      ref={(el) => {
+        dialogRef.current = el;
+        if (typeof ref === "function") ref(el); else if (ref) (ref as React.MutableRefObject<HTMLElement | null>).current = el;
+      }}
       className={`${pairyStyles.pop} fixed inset-0 z-50 flex flex-col overflow-hidden bg-white text-slate-900 shadow-[0_24px_60px_rgba(2,6,23,.45)] ring-1 ring-slate-900/5 sm:inset-auto sm:bottom-[124px] sm:right-5 sm:h-[min(620px,calc(100dvh-150px))] sm:w-[380px] sm:rounded-[18px]`}>
       <header className="flex items-center gap-3 bg-gradient-to-br from-[#0B1F3A] to-[#16396b] px-4 py-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-0.5"><PairyFace className="h-full w-full" /></span>
@@ -193,7 +268,7 @@ function PairyPanel({ storageKey: key, status, ownerName, onClose }: { storageKe
       </header>
 
       <div className="flex-1 space-y-3 overflow-y-auto bg-[#f6f8fb] p-3.5" aria-live="polite">
-        <BotBubble>Hi{firstName ? ` ${firstName}` : ""} 👋 I&apos;m Pairy. Ask me anything about your business: sales, payments, vouchers, routers or your wallet.</BotBubble>
+        <BotBubble>Hi{ownerName ? ` ${ownerName}` : ""} 👋 I&apos;m Pairy. Ask me anything about your business: sales, payments, vouchers, routers or your wallet.</BotBubble>
         {turns.length === 0 && (
           <div className="flex flex-col items-start gap-2 pl-9">
             {STARTERS.map((s) => (

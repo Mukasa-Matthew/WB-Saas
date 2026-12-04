@@ -169,4 +169,63 @@ test.describe("Ask Pairy", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
   });
+
+  test("closing Pairy while it answers keeps the answer and the chat in order", async ({ page, api }) => {
+    statusOn(api);
+    let n = 0;
+    api.on("POST", "/api/assistant/chat", async () => {
+      n += 1;
+      if (n === 1) await new Promise((r) => setTimeout(r, 900));
+      return { reply: n === 1 ? "You made UGX 50,000 today." : "Yesterday was UGX 40,000.", remainingToday: 30 - n };
+    });
+    await page.goto("/dashboard");
+    let p = await openPairy(page);
+    await p.getByLabel("Your question").fill("Sales today?");
+    await p.getByLabel("Your question").press("Enter");
+    await page.getByRole("button", { name: "Close Pairy" }).click();
+    await expect(panel(page)).toHaveCount(0);
+    await page.waitForTimeout(1200);
+    p = await openPairy(page);
+    await expect(p.getByText("You made UGX 50,000 today.")).toBeVisible();
+    await p.getByLabel("Your question").fill("And yesterday?");
+    await p.getByLabel("Your question").press("Enter");
+    await expect(p.getByText("Yesterday was UGX 40,000.")).toBeVisible();
+    const second = api.calls("/api/assistant/chat", "POST")[1].postDataJSON();
+    expect(second.messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant", "user"]);
+  });
+
+  test("questions left stay right after closing and reopening", async ({ page, api }) => {
+    statusOn(api);
+    api.on("POST", "/api/assistant/chat", { reply: "Done.", remainingToday: 29 });
+    await page.goto("/dashboard");
+    let p = await openPairy(page);
+    await p.getByLabel("Your question").fill("Hi");
+    await p.getByLabel("Your question").press("Enter");
+    await expect(p.getByText("29 of 30 questions left today")).toBeVisible();
+    await page.keyboard.press("Escape");
+    p = await openPairy(page);
+    await expect(p.getByText("29 of 30 questions left today")).toBeVisible();
+  });
+
+  test("Pairy leaves room for buttons at the bottom of the page", async ({ page, api }) => {
+    statusOn(api);
+    await page.goto("/dashboard");
+    await expect(launcher(page)).toBeVisible();
+    const pad = await page.locator("main").first().evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
+    expect(pad).toBeGreaterThanOrEqual(110);
+    const before = (await launcher(page).boundingBox())!.y;
+    await page.evaluate(() => { const bar = document.createElement("div"); bar.setAttribute("data-sticky-actions", ""); document.body.appendChild(bar); });
+    await expect.poll(async () => (await launcher(page).boundingBox())!.y).toBeLessThan(before - 50);
+  });
+
+  test("@phone the full-screen chat blocks the page behind it", async ({ page, api }) => {
+    statusOn(api);
+    await page.goto("/dashboard");
+    const p = await openPairy(page);
+    await expect(p).toHaveAttribute("aria-modal", "true");
+    expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe("hidden");
+    expect(await page.evaluate(() => [...document.body.children].filter((c) => !c.hasAttribute("data-pairy-root") && c.tagName !== "SCRIPT").some((c) => (c as HTMLElement).inert))).toBe(true);
+    await page.getByRole("button", { name: "Close Pairy" }).click();
+    expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).not.toBe("hidden");
+  });
 });
