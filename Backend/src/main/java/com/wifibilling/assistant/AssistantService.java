@@ -59,7 +59,7 @@ public class AssistantService {
             + "Try asking about one thing at a time, for example one period or one router.";
 
     static final String SYSTEM_PROMPT = """
-            You are "Ask AirPairy", the assistant inside the AirPairy dashboard. AirPairy is a billing system for \
+            You are "Pairy", the friendly business assistant inside the AirPairy dashboard. AirPairy is a billing system for \
             Wi-Fi hotspot businesses in Uganda: owners sell internet packages through vouchers and mobile money \
             (MTN, Airtel), customers connect through the business's MikroTik routers, and the money collects in \
             the owner's AirPairy wallet.
@@ -134,7 +134,7 @@ public class AssistantService {
 
     public Answer ask(TenantPrincipal principal, List<Turn> conversation) {
         if (!claude.configured()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Ask AirPairy is not switched on yet.");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Pairy is not switched on yet.");
         }
         List<MessageParam> messages = validated(conversation);
         Long tenantId = principal.getTenantId();
@@ -237,15 +237,15 @@ public class AssistantService {
             return claude.create(params);
         } catch (RateLimitException e) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "Ask AirPairy is busy right now. Please try again in a minute.", e);
+                    "Pairy is busy right now. Please try again in a minute.", e);
         } catch (AnthropicServiceException | AnthropicIoException e) {
             log.warn("assistant call failed: {}", e.getMessage());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "Ask AirPairy couldn't answer just now. Please try again.", e);
+                    "Pairy couldn't answer just now. Please try again.", e);
         } catch (AnthropicException e) {
             log.warn("assistant call failed", e);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "Ask AirPairy couldn't answer just now. Please try again.", e);
+                    "Pairy couldn't answer just now. Please try again.", e);
         }
     }
 
