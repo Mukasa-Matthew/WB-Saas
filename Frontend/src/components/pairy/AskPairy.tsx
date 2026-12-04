@@ -125,19 +125,6 @@ export function AskPairy() {
     return () => watcher.disconnect();
   }, [visible]);
 
-  // On phones the chat is a full-screen sheet: lock the page behind it and keep focus inside.
-  useEffect(() => {
-    if (!open || !isPhone) return;
-    const others = [...document.body.children].filter((el) => el !== rootRef.current && el.tagName !== "SCRIPT") as HTMLElement[];
-    const wasInert = others.map((el) => el.inert);
-    others.forEach((el) => { el.inert = true; });
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      others.forEach((el, i) => { el.inert = wasInert[i]; });
-      document.body.style.overflow = overflow;
-    };
-  }, [open, isPhone]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -184,14 +171,14 @@ export function AskPairy() {
       </button>
 
       {/* Stays mounted while closed, so an answer arriving after closing (and the questions left) is kept. */}
-      <PairyPanel key={chatKey(tenantId)} ref={panelRef} open={open} modal={isPhone} storageKey={chatKey(tenantId)} status={status} ownerName={user?.name} onClose={close} />
+      <PairyPanel key={chatKey(tenantId)} ref={panelRef} open={open} storageKey={chatKey(tenantId)} status={status} ownerName={user?.name} onClose={close} />
     </div>,
     document.body,
   );
 }
 
-function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onClose }: {
-  ref: React.Ref<HTMLElement>; open: boolean; modal: boolean; storageKey: string; status: Status; ownerName?: string; onClose: () => void;
+function PairyPanel({ ref, open, storageKey: key, status, ownerName, onClose }: {
+  ref: React.Ref<HTMLElement>; open: boolean; storageKey: string; status: Status; ownerName?: string; onClose: () => void;
 }) {
   const [turns, setTurns] = useState<Turn[]>(() => loadTurns(key));
   const [draft, setDraft] = useState("");
@@ -202,6 +189,16 @@ function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onCl
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const dialogRef = useRef<HTMLElement | null>(null);
+  // open → plays the grow-in; closed → plays the shrink-away, then hides. A timer finishes the close
+  // even when animations are off (reduced motion), so the panel never gets stuck half-closed.
+  const [phase, setPhase] = useState<"open" | "closing" | "closed">(open ? "open" : "closed");
+  if (open && phase !== "open") setPhase("open");
+  if (!open && phase === "open") setPhase("closing");
+  useEffect(() => {
+    if (phase !== "closing") return;
+    const done = setTimeout(() => setPhase("closed"), 220);
+    return () => clearTimeout(done);
+  }, [phase]);
   // On open, focus the question box, or the panel itself when asking isn't possible right now.
   useEffect(() => {
     if (!open) return;
@@ -245,12 +242,12 @@ function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onCl
 
 
   return (
-    <section role="dialog" aria-modal={modal ? "true" : "false"} aria-labelledby="pairy-title" hidden={!open} tabIndex={-1}
+    <section role="dialog" aria-modal="false" aria-labelledby="pairy-title" hidden={phase === "closed"} tabIndex={-1} data-state={phase}
       ref={(el) => {
         dialogRef.current = el;
         if (typeof ref === "function") ref(el); else if (ref) (ref as React.MutableRefObject<HTMLElement | null>).current = el;
       }}
-      className={`${pairyStyles.pop} fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--surface)] text-[var(--fg)] shadow-[0_24px_60px_rgba(2,6,23,.45)] ring-1 ring-[var(--border)] min-[480px]:inset-auto min-[480px]:bottom-[124px] min-[480px]:right-5 min-[480px]:h-[min(620px,calc(100dvh-150px))] min-[480px]:w-[380px] min-[480px]:rounded-[18px]`}>
+      className={`${phase === "closing" ? pairyStyles.panelOut : pairyStyles.panelIn} fixed bottom-[96px] left-3 right-3 z-50 flex h-[min(560px,calc(100dvh-120px))] flex-col overflow-hidden rounded-[18px] bg-[var(--surface)] text-[var(--fg)] shadow-[0_24px_60px_rgba(2,6,23,.45)] ring-1 ring-[var(--border)] min-[480px]:left-auto min-[480px]:bottom-[124px] min-[480px]:right-5 min-[480px]:h-[min(620px,calc(100dvh-150px))] min-[480px]:w-[380px]`}>
       <header className="flex items-center gap-3 bg-gradient-to-br from-[#0B1F3A] to-[#16396b] px-4 py-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-0.5"><PairyFace className="h-full w-full" /></span>
         <div className="min-w-0">

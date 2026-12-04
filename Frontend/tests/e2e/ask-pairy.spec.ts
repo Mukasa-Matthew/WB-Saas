@@ -149,6 +149,14 @@ test.describe("Ask Pairy", () => {
     await expect(launcher(page)).toBeHidden();
   });
 
+  test("Pairy really waves when motion is allowed", async ({ page, api }) => {
+    statusOn(api);
+    await page.goto("/dashboard");
+    await expect(launcher(page)).toBeVisible();
+    const anim = await page.locator("[data-pairy-arm]").first().evaluate((el) => getComputedStyle(el).animationName);
+    expect(anim).toBe("pairy-wave");
+  });
+
   test("stays still for people who turn off motion", async ({ page, api }) => {
     statusOn(api);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -158,13 +166,16 @@ test.describe("Ask Pairy", () => {
     expect(anim).toBe("none");
   });
 
-  test("@phone the panel fills the screen", async ({ page, api }) => {
+  test("@phone the chat is a floating card that fits the phone", async ({ page, api }) => {
     statusOn(api);
     await page.goto("/dashboard");
     const p = await openPairy(page);
-    const box = await p.boundingBox();
-    const width = page.viewportSize()!.width;
-    expect(box!.width).toBeGreaterThanOrEqual(width - 1);
+    const box = (await p.boundingBox())!;
+    const vp = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    expect(box.x + box.width).toBeLessThanOrEqual(vp.width - 8);
+    expect(box.y).toBeGreaterThan(8);
+    expect(box.height).toBeLessThan(vp.height - 60);
     await expect(p.getByLabel("Your question")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
@@ -218,17 +229,6 @@ test.describe("Ask Pairy", () => {
     await expect.poll(async () => (await launcher(page).boundingBox())!.y).toBeLessThan(before - 50);
   });
 
-  test("@phone the full-screen chat blocks the page behind it", async ({ page, api }) => {
-    statusOn(api);
-    await page.goto("/dashboard");
-    const p = await openPairy(page);
-    await expect(p).toHaveAttribute("aria-modal", "true");
-    expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe("hidden");
-    expect(await page.evaluate(() => [...document.body.children].filter((c) => !c.hasAttribute("data-pairy-root") && c.tagName !== "SCRIPT").some((c) => (c as HTMLElement).inert))).toBe(true);
-    await page.getByRole("button", { name: "Close Pairy" }).click();
-    expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).not.toBe("hidden");
-  });
-
   test("a narrow laptop window still gets the small card, not full screen", async ({ page, api }) => {
     statusOn(api);
     await page.setViewportSize({ width: 560, height: 820 });
@@ -242,8 +242,9 @@ test.describe("Ask Pairy", () => {
 
   test("the panel follows the app's dark theme", async ({ page, api }) => {
     statusOn(api);
+    await page.addInitScript((key) => localStorage.setItem(key, "dark"), "wb_theme");
     await page.goto("/dashboard");
-    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     const p = await openPairy(page);
     const bg = await p.evaluate((el) => getComputedStyle(el).backgroundColor);
     const surface = await page.evaluate(() => {
@@ -256,5 +257,26 @@ test.describe("Ask Pairy", () => {
     });
     expect(bg).toBe(surface);
     expect(bg).not.toBe("rgb(255, 255, 255)");
+  });
+
+  test("the chat animates open from Pairy and animates away when closed", async ({ page, api }) => {
+    statusOn(api);
+    await page.goto("/dashboard");
+    const p = await openPairy(page);
+    await expect(p).toHaveAttribute("data-state", "open");
+    expect(await p.evaluate((el) => getComputedStyle(el).animationName)).not.toBe("none");
+    await page.getByRole("button", { name: "Close Pairy" }).click();
+    await expect(page.locator('[role="dialog"][data-state="closing"]')).toHaveCount(1);
+    await expect(panel(page)).toHaveCount(0);
+  });
+
+  test("no open or close animation for people who turn off motion", async ({ page, api }) => {
+    statusOn(api);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/dashboard");
+    const p = await openPairy(page);
+    expect(await p.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+    await page.getByRole("button", { name: "Close Pairy" }).click();
+    await expect(panel(page)).toHaveCount(0);
   });
 });
