@@ -30,7 +30,7 @@ const STARTERS = [
 const chatKey = (tenantId: number) => `ask-airpairy:${tenantId}`;
 const greetKey = (tenantId: number) => `pairy-greeted:${tenantId}`;
 const subscribeNothing = () => () => {};
-const PHONE = "(max-width: 639px)";
+const PHONE = "(max-width: 479px)";
 const subscribePhone = (cb: () => void) => {
   const mq = window.matchMedia(PHONE);
   mq.addEventListener("change", cb);
@@ -165,12 +165,12 @@ export function AskPairy() {
         <div role="status" onMouseEnter={() => setGreetingPaused(true)} onMouseLeave={() => setGreetingPaused(false)}
           onFocus={() => setGreetingPaused(true)} onBlur={() => setGreetingPaused(false)}
           style={raised ? { bottom: 118 } : undefined}
-          className={`${pairyStyles.pop} fixed bottom-9 right-[104px] z-40 w-52 rounded-2xl rounded-br-md bg-white px-3.5 py-2.5 text-[12.5px] text-slate-900 shadow-[0_12px_30px_rgba(2,6,23,.35)] ring-1 ring-slate-900/5 max-sm:right-[78px] max-sm:bottom-7`}>
+          className={`${pairyStyles.pop} fixed bottom-9 right-[104px] z-40 w-52 rounded-2xl rounded-br-md bg-[var(--surface)] px-3.5 py-2.5 text-[12.5px] text-[var(--fg)] shadow-[0_12px_30px_rgba(2,6,23,.35)] ring-1 ring-[var(--border)] max-sm:right-[78px] max-sm:bottom-7`}>
           <button type="button" onClick={() => setGreeting(false)} aria-label="Dismiss greeting"
-            className="absolute right-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-sm text-slate-400 hover:bg-slate-100 hover:text-slate-600">×</button>
+            className="absolute right-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-sm text-[var(--fg-muted)] hover:bg-[var(--fill)] hover:text-[var(--fg)]">×</button>
           <button type="button" onClick={() => { setGreeting(false); setOpen(true); }} className="block pr-5 text-left">
             <span className="block text-[13px] font-semibold">Hi, I&apos;m Pairy 👋</span>
-            <span className="block text-slate-600">Ask me about your business.</span>
+            <span className="block text-[var(--fg-muted)]">Ask me about your business.</span>
           </button>
         </div>
       )}
@@ -250,13 +250,13 @@ function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onCl
         dialogRef.current = el;
         if (typeof ref === "function") ref(el); else if (ref) (ref as React.MutableRefObject<HTMLElement | null>).current = el;
       }}
-      className={`${pairyStyles.pop} fixed inset-0 z-50 flex flex-col overflow-hidden bg-white text-slate-900 shadow-[0_24px_60px_rgba(2,6,23,.45)] ring-1 ring-slate-900/5 sm:inset-auto sm:bottom-[124px] sm:right-5 sm:h-[min(620px,calc(100dvh-150px))] sm:w-[380px] sm:rounded-[18px]`}>
+      className={`${pairyStyles.pop} fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--surface)] text-[var(--fg)] shadow-[0_24px_60px_rgba(2,6,23,.45)] ring-1 ring-[var(--border)] min-[480px]:inset-auto min-[480px]:bottom-[124px] min-[480px]:right-5 min-[480px]:h-[min(620px,calc(100dvh-150px))] min-[480px]:w-[380px] min-[480px]:rounded-[18px]`}>
       <header className="flex items-center gap-3 bg-gradient-to-br from-[#0B1F3A] to-[#16396b] px-4 py-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-0.5"><PairyFace className="h-full w-full" /></span>
         <div className="min-w-0">
           <h2 id="pairy-title" className="text-[15px] font-bold leading-tight text-white">Pairy</h2>
           <p className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[11.5px] text-cyan-200">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,.2)]" aria-hidden />AI assistant · reads your figures
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_0_3px_rgba(52,211,153,.2)]" aria-hidden />AI assistant · reads your figures
           </p>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
@@ -267,23 +267,23 @@ function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onCl
         </div>
       </header>
 
-      <div className="flex-1 space-y-3 overflow-y-auto bg-[#f6f8fb] p-3.5" aria-live="polite">
+      <div className="flex-1 space-y-3 overflow-y-auto bg-[var(--canvas)] p-3.5" aria-live="polite">
         <BotBubble>Hi{ownerName ? ` ${ownerName}` : ""} 👋 I&apos;m Pairy. Ask me anything about your business: sales, payments, vouchers, routers or your wallet.</BotBubble>
         {turns.length === 0 && (
           <div className="flex flex-col items-start gap-2 pl-9">
             {STARTERS.map((s) => (
               <button key={s} type="button" onClick={() => ask(s)} disabled={!canAsk}
-                className="rounded-full border border-blue-200 bg-white px-3 py-1.5 text-left text-[12px] text-blue-700 transition-colors hover:bg-blue-50 disabled:opacity-50">
+                className="rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-1.5 text-left text-[12px] text-[var(--primary)] transition-colors hover:bg-[var(--primary-soft)] disabled:opacity-50">
                 {s}
               </button>
             ))}
           </div>
         )}
         {turns.map((t, i) => t.role === "user"
-          ? <div key={i} className="flex justify-end"><div data-role="user" className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-blue-700 px-3.5 py-2.5 text-[13px] text-white">{t.text}</div></div>
+          ? <div key={i} className="flex justify-end"><div data-role="user" className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-[var(--primary)] px-3.5 py-2.5 text-[13px] text-white">{t.text}</div></div>
           : <BotBubble key={i} role="assistant">{t.text}</BotBubble>)}
         {busy && (
-          <div role="status" className="flex items-center gap-2 pl-9 text-[12px] text-slate-500">
+          <div role="status" className="flex items-center gap-2 pl-9 text-[12px] text-[var(--fg-muted)]">
             <span className="flex gap-1" aria-hidden><i className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" /><i className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:.15s]" /><i className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:.3s]" /></span>
             Pairy is looking at your figures…
           </div>
@@ -291,27 +291,27 @@ function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onCl
         <div ref={endRef} />
       </div>
 
-      <div className="border-t border-slate-100 bg-white px-3.5 pb-2.5 pt-3">
-        {error && <p role="alert" className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-[12px] text-red-700">{error}</p>}
-        {full && <p className="mb-2 text-[11.5px] text-slate-500">This chat is full. Start a new chat to keep asking.</p>}
-        {left === 0 && <p className="mb-2 text-[11.5px] text-slate-500">You’ve used today’s questions. You can ask again tomorrow.</p>}
+      <div className="border-t border-[var(--border)] bg-[var(--surface)] px-3.5 pb-2.5 pt-3">
+        {error && <p role="alert" className="mb-2 rounded-lg bg-red-500/10 px-3 py-2 text-[12px] text-red-500">{error}</p>}
+        {full && <p className="mb-2 text-[11.5px] text-[var(--fg-muted)]">This chat is full. Start a new chat to keep asking.</p>}
+        {left === 0 && <p className="mb-2 text-[11.5px] text-[var(--fg-muted)]">You’ve used today’s questions. You can ask again tomorrow.</p>}
         <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
           <label htmlFor="pairy-input" className="sr-only">Your question</label>
           <textarea ref={inputRef} id="pairy-input" rows={1} value={draft} maxLength={MAX_QUESTION}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(draft); } }}
             placeholder="Ask Pairy about your business…" disabled={!canAsk}
-            className="max-h-28 min-h-10 flex-1 resize-none rounded-xl bg-slate-100 px-3 py-2.5 text-[13px] text-slate-900 outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-blue-600/25 disabled:opacity-60" />
+            className="max-h-28 min-h-10 flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--fill)] px-3 py-2.5 text-[13px] text-[var(--fg)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/25 disabled:opacity-60" />
           <button type="submit" disabled={!canAsk || !draft.trim()} aria-label="Ask"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white transition-colors hover:bg-blue-600 disabled:opacity-50">
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-white transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50">
             <PaperPlaneRight className="h-4 w-4" aria-hidden />
           </button>
         </form>
-        <div className="mt-2 flex items-center justify-between gap-2 text-[10.5px] text-slate-400">
-          <span className="whitespace-nowrap font-medium text-slate-500">{left} of {status.dailyLimit} questions left today</span>
+        <div className="mt-2 flex items-center justify-between gap-2 text-[10.5px] text-[var(--fg-muted)]">
+          <span className="whitespace-nowrap font-medium text-[var(--fg-muted)]">{left} of {status.dailyLimit} questions left today</span>
           <span title="Answers are worked out by AI and can be wrong. Check important numbers on the page it mentions." className="truncate">AI answers can be wrong</span>
         </div>
-        <p className="mt-1 text-center text-[10px] text-slate-400">Pairy only reads your AirPairy figures · it can&apos;t change anything</p>
+        <p className="mt-1 text-center text-[10px] text-[var(--fg-muted)] opacity-80">Pairy only reads your AirPairy figures · it can&apos;t change anything</p>
       </div>
     </section>
   );
@@ -320,8 +320,8 @@ function PairyPanel({ ref, open, modal, storageKey: key, status, ownerName, onCl
 function BotBubble({ children, role }: { children: React.ReactNode; role?: "assistant" }) {
   return (
     <div className="flex items-end gap-2">
-      <span className="h-7 w-7 shrink-0 rounded-lg border border-slate-200 bg-white p-px"><PairyFace className="h-full w-full" /></span>
-      <div data-role={role} className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-slate-200 bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-900 shadow-sm">{children}</div>
+      <span className="h-7 w-7 shrink-0 rounded-lg border border-[var(--border)] bg-white p-px"><PairyFace className="h-full w-full" /></span>
+      <div data-role={role} className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--fg)] shadow-sm">{children}</div>
     </div>
   );
 }

@@ -228,4 +228,33 @@ test.describe("Ask Pairy", () => {
     await page.getByRole("button", { name: "Close Pairy" }).click();
     expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).not.toBe("hidden");
   });
+
+  test("a narrow laptop window still gets the small card, not full screen", async ({ page, api }) => {
+    statusOn(api);
+    await page.setViewportSize({ width: 560, height: 820 });
+    await page.goto("/dashboard");
+    const p = await openPairy(page);
+    const box = (await p.boundingBox())!;
+    expect(box.width).toBeLessThanOrEqual(400);
+    expect(box.height).toBeLessThan(820);
+    await expect(p).toHaveAttribute("aria-modal", "false");
+  });
+
+  test("the panel follows the app's dark theme", async ({ page, api }) => {
+    statusOn(api);
+    await page.goto("/dashboard");
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    const p = await openPairy(page);
+    const bg = await p.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const surface = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.background = "var(--surface)";
+      document.body.appendChild(probe);
+      const c = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return c;
+    });
+    expect(bg).toBe(surface);
+    expect(bg).not.toBe("rgb(255, 255, 255)");
+  });
 });
