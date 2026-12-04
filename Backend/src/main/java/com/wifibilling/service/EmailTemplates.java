@@ -68,6 +68,23 @@ public class EmailTemplates {
                 .html();
     }
 
+    /** Thanks the tenant for a subscription payment; the PDF receipt travels as an attachment. */
+    public String subscriptionReceiptEmail(String businessName, String planName, long amount, String receiptNumber,
+                                           java.time.LocalDate activeUntil) {
+        String until = activeUntil.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH));
+        return new Mail("Billing", "Payment received. Thank you!", "We received UGX " + String.format(java.util.Locale.ENGLISH, "%,d", amount)
+                + ". Your receipt " + receiptNumber + " is attached.")
+                .greeting(businessName)
+                .text("We've received your AirPairy subscription payment. Your receipt is attached to this email as a PDF; keep it for your records.")
+                .detail("Receipt number", receiptNumber)
+                .detail("Plan", planName)
+                .detail("Amount paid", "UGX " + String.format(java.util.Locale.ENGLISH, "%,d", amount))
+                .detail("Active until", until)
+                .text("Your hotspot keeps selling WiFi and collecting payments without interruption.")
+                .notice("Questions about this payment? Contact us at info@thewtontech.com and quote the receipt number.")
+                .html();
+    }
+
     /** Sent to a school's IT person when their identity dashboard account is created or reset. */
     public String schoolItAccountEmail(String fullName, String schoolName, String email, String temporaryPassword, String dashboardUrl) {
         return new Mail("School WiFi", "Your school WiFi dashboard account", "You can now manage " + schoolName + "'s WiFi users.")

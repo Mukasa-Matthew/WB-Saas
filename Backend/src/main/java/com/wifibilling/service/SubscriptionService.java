@@ -720,41 +720,38 @@ public class SubscriptionService {
                 "SUCCESS"
         );
 
-        sendPaymentReceiptEmail(sub, tenant, checkout);
+        sendPaymentReceiptEmail(sub, tenant, checkout, payment, startLocalDate, endLocalDate, months);
     }
 
-    private void sendPaymentReceiptEmail(Subscription sub, Tenant tenant, SubscriptionCheckout checkout) {
-        if (!emailService.configured() || tenant.getEmail() == null || tenant.getEmail().isBlank()) return;
-        try {
-            String planName = checkout.getPlan() != null ? checkout.getPlan().getName() : "SaaS Subscription";
-            String dateStr = sub.getExpiresAt().atZoneSameInstant(TIMEZONE_KAMPALA).toLocalDate().toString();
-            String body = """
-                    <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-                      Hi %s,
-                    </p>
-                    <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-                      Your payment of <b>UGX %s</b> for <b>%s</b> has been received and confirmed.
-                    </p>
-                    <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:12px;padding:16px;margin-bottom:18px;">
-                      <p style="margin:0 0 6px;font-size:13px;color:#166534;"><b>Status:</b> Active</p>
-                      <p style="margin:0 0 6px;font-size:13px;color:#166534;"><b>Transaction Ref:</b> %s</p>
-                      <p style="margin:0;font-size:13px;color:#166534;"><b>Next Renewal Date:</b> %s</p>
-                    </div>
-                    <p style="margin:0;font-size:13px;color:#64748B;">
-                      All commercial WiFi features and customer payment collections remain fully operational.
-                    </p>
-                    """.formatted(
-                    escape(tenant.getName()),
-                    String.format("%,d", checkout.getAmount()),
-                    escape(planName),
-                    checkout.getReference(),
-                    dateStr
-            );
-            emailService.send(tenant.getEmail(), "Payment Receipt: AirPairy Subscription Renewed",
-                    emailTemplates.shell("Subscription payment confirmed", body, ""));
-        } catch (Exception e) {
-            log.warn("Failed to send subscription renewal receipt email to {}: {}", tenant.getEmail(), e.getMessage());
-        }
+    private final SubscriptionReceiptPdf receiptPdf = new SubscriptionReceiptPdf();
+
+    /**
+     * Emails the tenant a thank-you with a PDF receipt attached. Everything the receipt needs is read now,
+     * inside the transaction; the PDF is drawn and sent after commit, so a slow mail service never holds
+     * the payment's database transaction and a rolled-back payment never gets a receipt.
+     */
+    private void sendPaymentReceiptEmail(Subscription sub, Tenant tenant, SubscriptionCheckout checkout,
+                                         SubscriptionPayment payment, LocalDate periodStart, LocalDate periodEnd, int months) {
+        if (!emailService.configured() || tenant.getEmail() == null || tenant.getEmail().isBlank() || payment.getId() == null) return;
+        String planName = checkout.getPlan() != null ? checkout.getPlan().getName() : "Standard";
+        var receipt = new SubscriptionReceiptPdf.Receipt(
+                payment.getId(), payment.getPaidAt() != null ? payment.getPaidAt() : OffsetDateTime.now(),
+                tenant.getName(), tenant.getEmail(), tenant.getPhone(),
+                planName, months, periodStart, periodEnd, checkout.getAmount(),
+                payment.getMethod(), PAID_FROM_WALLET.equals(checkout.getPhone()) ? null : checkout.getPhone(),
+                checkout.getReference(), checkout.getExternalReference());
+        String to = tenant.getEmail(), name = tenant.getName();
+        com.wifibilling.util.PostCommit.run(() -> {
+            try {
+                String number = receipt.number();
+                byte[] pdf = receiptPdf.render(receipt);
+                emailService.send(to, "Your AirPairy receipt " + number,
+                        emailTemplates.subscriptionReceiptEmail(name, planName, receipt.amount(), number, periodEnd),
+                        java.util.List.of(new EmailService.Attachment("AirPairy-receipt-" + number + ".pdf", pdf)));
+            } catch (Exception e) {
+                log.warn("Failed to send subscription receipt to {}: {}", to, e.getMessage());
+            }
+        });
     }
 
     // ==========================================
