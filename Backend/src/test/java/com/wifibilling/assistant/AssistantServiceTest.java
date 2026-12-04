@@ -212,4 +212,10 @@ class AssistantServiceTest {
             }
         }
     }
+
+    @org.junit.jupiter.api.Test
+    void promptIntroducesPairy() {
+        org.junit.jupiter.api.Assertions.assertTrue(AssistantService.SYSTEM_PROMPT.contains("You are \"Pairy\""));
+        org.junit.jupiter.api.Assertions.assertFalse(AssistantService.SYSTEM_PROMPT.contains("Ask AirPairy"));
+    }
 }

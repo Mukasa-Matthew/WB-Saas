@@ -1298,7 +1298,7 @@ function SettingsCard({ settings, onSaved }: { settings: Settings; onSaved: () =
         </div>
 
         {/* Stays in view while scrolling the long form, so saving never means scrolling to the end. */}
-        <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col gap-3 rounded-b-xl border-t border-[var(--border)] bg-[var(--surface)]/95 px-5 py-3.5 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+        <div data-sticky-actions="" className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col gap-3 rounded-b-xl border-t border-[var(--border)] bg-[var(--surface)]/95 px-5 py-3.5 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
           <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--fg-body)]">
             <input
               type="checkbox"

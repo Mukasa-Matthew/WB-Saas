@@ -60,3 +60,6 @@ rollback-*.sh
 
 # Local investigation scripts; may hold credentials. Never commit.
 scratch/
+
+# Local agent scratch (plans workspace, design mockups)
+.superpowers/
