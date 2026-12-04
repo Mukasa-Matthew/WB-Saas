@@ -13,6 +13,11 @@ public interface TenantRepository extends JpaRepository<Tenant, Long> {
     @org.springframework.data.jpa.repository.Query("select t from Tenant t where t.id = :id")
     Optional<Tenant> lockForStaffAccess(@org.springframework.data.repository.query.Param("id") Long id);
 
+    /** Serialises a tenant's print runs so two at once can never pick the same codes. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select t from Tenant t where t.id = :id")
+    Optional<Tenant> lockForVoucherPrint(@org.springframework.data.repository.query.Param("id") Long id);
+
     Optional<Tenant> findByEmailIgnoreCase(String email);
 
     boolean existsByEmailIgnoreCase(String email);

@@ -8,6 +8,7 @@ export const CARDS_PER_SHEET = 24;
 export interface PrintableVoucher {
   code: string; status: string; archived: boolean; packageId?: number; packageName: string;
   price: number; saleType: string; batchReference: string | null; customerId?: number | null;
+  printedAt?: string | null;
 }
 
 export interface VoucherCardData {
@@ -22,6 +23,16 @@ export interface VoucherCardData {
 const IN_STOCK = new Set(["INVENTORY", "GIVEAWAY"]);
 export const isPrintable = (v: PrintableVoucher) =>
   v.status === "unused" && !v.archived && IN_STOCK.has(v.saleType) && v.customerId == null;
+
+/** In-stock inventory never printed before: what a new print run for a plan can take (mirrors the server). */
+export const isUnprintedStock = (v: PrintableVoucher) =>
+  v.status === "unused" && !v.archived && (v.saleType == null || v.saleType === "INVENTORY") && v.customerId == null && !v.printedAt;
+
+/** Hands the codes the server just marked printed to the print page. */
+export function startPrint(codes: string[], push: (href: string) => void) {
+  try { sessionStorage.setItem(PRINT_SELECTION_KEY, JSON.stringify(codes)); } catch { /* storage blocked: the print page says nothing is selected */ }
+  push("/dashboard/vouchers/print?selection=1");
+}
 
 /**
  * Cards for the printable vouchers, in the given order, numbered over the printed set

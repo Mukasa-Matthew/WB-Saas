@@ -1,3 +1,4 @@
+import type { Request } from "@playwright/test";
 import { test, expect, ACTIVE_SUBSCRIPTION, type MockApi } from "./fixtures";
 
 type V = { code: string; status: string; archived: boolean; packageId: number; packageName: string; price: number; saleType: string; batchReference: string | null; customerId: number | null; createdAt: string };
@@ -10,7 +11,9 @@ const v = (code: string, overrides: Partial<V> = {}): V => ({
 const SETTINGS = { name: "Zone8 WiFi", supportPhone: "0755 000 000", hasLogo: false };
 const ROUTERS = [{ id: 9, name: "Main", wifiSsid: "Zone8 WiFi" }];
 
+let lastMocked: V[] = [];
 function mock(api: MockApi, vouchers: V[], extra: { settings?: object; routers?: object[] } = {}) {
+  lastMocked = vouchers;
   api.on("GET", "/api/settings", extra.settings ?? SETTINGS);
   api.on("GET", "/api/routers", extra.routers ?? ROUTERS);
   api.on("GET", "/api/vouchers", vouchers);
@@ -18,10 +21,16 @@ function mock(api: MockApi, vouchers: V[], extra: { settings?: object; routers?:
 
 const cards = (page: import("@playwright/test").Page) => page.getByTestId("voucher-card");
 
+/** Opens the print page the way the Vouchers page does: codes handed over in sessionStorage. */
+async function goPrint(page: import("@playwright/test").Page, codes = lastMocked.map((x) => x.code)) {
+  await page.addInitScript((c) => sessionStorage.setItem("wb_print_codes", JSON.stringify(c)), codes);
+  await page.goto("/dashboard/vouchers/print?selection=1");
+}
+
 test.describe("Print voucher cards", () => {
-  test("prints a batch as cards", async ({ page, api }) => {
+  test("prints the handed-over codes as cards", async ({ page, api }) => {
     mock(api, [v("CODE1"), v("CODE2"), v("CODE3"), v("OTHER1", { batchReference: "BATCH-OTHER" })]);
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page, ["CODE1", "CODE2", "CODE3"]);
     await expect(cards(page)).toHaveCount(3);
     const first = cards(page).first();
     await expect(first).toContainText("Zone8 WiFi");
@@ -35,7 +44,7 @@ test.describe("Print voucher cards", () => {
 
   test("skips used vouchers and numbers the printed set", async ({ page, api }) => {
     mock(api, [v("CODE1"), v("CODE2", { status: "active" }), v("CODE3", { archived: true }), v("CODE4")]);
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page)).toHaveCount(2);
     await expect(cards(page).nth(0)).toContainText("BATCH-AB12 · 1/2");
     await expect(cards(page).nth(1)).toContainText("CODE4");
@@ -48,7 +57,7 @@ test.describe("Print voucher cards", () => {
       v("FRESH1"), v("WALKIN1", { saleType: "WALK_IN" }), v("ONLINE1", { saleType: "ONLINE" }),
       v("STAFF1", { saleType: "SCHOOL_STAFF" }), v("ASSIGNED1", { customerId: 7 }), v("GIFT1", { saleType: "GIVEAWAY" }),
     ]);
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page)).toHaveCount(2);
     await expect(cards(page).nth(0)).toContainText("FRESH1");
     await expect(cards(page).nth(1)).toContainText("GIFT1");
@@ -66,7 +75,7 @@ test.describe("Print voucher cards", () => {
 
   test("a long package name never hides the price", async ({ page, api }) => {
     mock(api, [v("CODE1", { packageName: "Weekly Unlimited Night Bundle For Students (7 Days)", price: 10000 })]);
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     const card = cards(page).first();
     const price = card.getByTestId("voucher-price");
     await expect(price).toHaveText("UGX 10,000");
@@ -78,7 +87,7 @@ test.describe("Print voucher cards", () => {
   test("prints only the sheets, one A4 page per 24 cards, even with the subscription banner", async ({ page, api }) => {
     api.on("GET", "/api/subscription", { ...ACTIVE_SUBSCRIPTION, isExpired: true, status: "EXPIRED", displayStatus: "Expired" });
     mock(api, Array.from({ length: 25 }, (_, i) => v(`CODE${String(i + 1).padStart(2, "0")}`)));
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page)).toHaveCount(25);
     await page.emulateMedia({ media: "print" });
     await expect(page.getByRole("button", { name: "Print", exact: true })).toBeHidden();
@@ -90,7 +99,7 @@ test.describe("Print voucher cards", () => {
 
   test("omits logo and help line when not set", async ({ page, api }) => {
     mock(api, [v("CODE1")], { settings: { name: "Zone8 WiFi", supportPhone: "", hasLogo: false } });
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page)).toHaveCount(1);
     await expect(cards(page).locator("img")).toHaveCount(0);
     await expect(cards(page).first()).not.toContainText("Help:");
@@ -99,14 +108,14 @@ test.describe("Print voucher cards", () => {
   test("shows the logo when the tenant has one", async ({ page, api }) => {
     mock(api, [v("CODE1"), v("CODE2")], { settings: { ...SETTINGS, hasLogo: true } });
     api.on("GET", "/api/settings/assets/logo", { status: 200, raw: "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>", headers: { "content-type": "image/svg+xml" } });
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page).first().locator("img")).toHaveCount(1);
     await expect(cards(page).nth(1).locator("img")).toHaveCount(1);
   });
 
   test("lets the owner pick between Wi-Fi names", async ({ page, api }) => {
     mock(api, [v("CODE1")], { routers: [{ id: 9, name: "Main", wifiSsid: "Zone8 WiFi" }, { id: 10, name: "Annex", wifiSsid: "Zone8 Annex" }] });
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page).first()).toContainText('Connect to "Zone8 WiFi"');
     await page.getByLabel("Wi-Fi name on cards").selectOption("Zone8 Annex");
     await expect(cards(page).first()).toContainText('Connect to "Zone8 Annex"');
@@ -114,14 +123,14 @@ test.describe("Print voucher cards", () => {
 
   test("uses generic wording without routers", async ({ page, api }) => {
     mock(api, [v("CODE1")], { routers: [] });
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page).first()).toContainText("1. Connect to the WiFi");
     await expect(page.getByLabel("Wi-Fi name on cards")).toHaveCount(0);
   });
 
   test("starts a new sheet after 24 cards", async ({ page, api }) => {
     mock(api, Array.from({ length: 25 }, (_, i) => v(`CODE${String(i + 1).padStart(2, "0")}`)));
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(page.getByTestId("voucher-sheet")).toHaveCount(2);
     await expect(page.getByTestId("voucher-sheet").nth(0).getByTestId("voucher-card")).toHaveCount(24);
     await expect(cards(page).first()).toContainText("BATCH-AB12 · 01/25");
@@ -131,7 +140,7 @@ test.describe("Print voucher cards", () => {
 
   test("marks giveaway vouchers as free", async ({ page, api }) => {
     mock(api, [v("CODE1", { saleType: "GIVEAWAY" })]);
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page).first()).toContainText("1 Day Unlimited · Free");
   });
 
@@ -149,7 +158,7 @@ test.describe("Print voucher cards", () => {
 
   test("shows an empty state when nothing can be printed", async ({ page, api }) => {
     mock(api, [v("CODE1", { status: "expired" }), v("CODE2", { status: "revoked" })]);
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(page.getByText("Nothing to print")).toBeVisible();
     await expect(page.getByRole("button", { name: "Print", exact: true })).toBeDisabled();
     await expect(cards(page)).toHaveCount(0);
@@ -158,7 +167,7 @@ test.describe("Print voucher cards", () => {
   test("print button opens the print dialog", async ({ page, api }) => {
     mock(api, [v("CODE1")]);
     await page.addInitScript(() => { (window as unknown as { __printed: number }).__printed = 0; window.print = () => { (window as unknown as { __printed: number }).__printed++; }; });
-    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await goPrint(page);
     await expect(cards(page)).toHaveCount(1);
     await page.getByRole("button", { name: "Print", exact: true }).click();
     expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
@@ -166,40 +175,84 @@ test.describe("Print voucher cards", () => {
 });
 
 test.describe("Vouchers page: print entry points", () => {
+  const daily = (code: string, o: Partial<V> & { printedAt?: string | null } = {}) => ({ ...v(code, { packageId: 1, packageName: "DAILY", ...o }), printedAt: null as string | null, ...o });
+  const weekly = (code: string, o: Partial<V> & { printedAt?: string | null } = {}) => ({ ...v(code, { packageId: 2, packageName: "WEEKLY", price: 5000, ...o }), printedAt: null as string | null, ...o });
   const LIST = [
-    v("CODE1"), v("CODE2"),
-    v("OTHER1", { batchReference: "BATCH-OTHER", createdAt: "2026-12-01T09:00:00Z" }),
-    v("USED1", { batchReference: "BATCH-USED", status: "expired" }),
+    ...Array.from({ length: 30 }, (_, i) => daily(`D${String(i + 1).padStart(2, "0")}`)),
+    ...Array.from({ length: 5 }, (_, i) => weekly(`W${i + 1}`)),
+    weekly("WPRINTED1", { printedAt: "2026-12-03T10:00:00Z" }), weekly("WPRINTED2", { printedAt: "2026-12-03T10:00:00Z" }),
+    weekly("WSOLD", { saleType: "WALK_IN" }),
   ];
+  const PLANS = [{ id: 1, name: "DAILY", price: 1000 }, { id: 2, name: "WEEKLY", price: 5000 }];
 
-  test("prints a whole batch from the vouchers page", async ({ page, api }) => {
-    mock(api, LIST);
-    await page.goto("/dashboard/vouchers");
-    await page.getByLabel("Batch to print").selectOption("BATCH-AB12");
-    await page.getByRole("link", { name: "Print batch (2)" }).click();
-    await expect(page).toHaveURL(/\/dashboard\/vouchers\/print\?batch=BATCH-AB12$/);
-    await expect(cards(page)).toHaveCount(2);
+  test.beforeEach(({ api }) => {
+    mock(api, LIST as V[]);
+    api.on("GET", "/api/packages", PLANS);
   });
 
-  test("prints ticked vouchers", async ({ page, api }) => {
-    mock(api, LIST);
+  test("prints cards for a chosen plan and quantity", async ({ page, api }) => {
+    let body: unknown = null;
+    api.on("POST", "/api/vouchers/print", (req: Request) => {
+      body = req.postDataJSON();
+      return LIST.slice(0, 10).map((x) => ({ ...x, printedAt: "2026-12-04T10:00:00Z" }));
+    });
     await page.goto("/dashboard/vouchers");
-    await page.getByLabel("Select CODE2").check();
-    await page.getByLabel("Select OTHER1").check();
     await page.getByRole("button", { name: "Print cards" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Plan").selectOption({ label: "DAILY · 30 ready to print" });
+    await expect(dialog.getByLabel("How many cards")).toHaveValue("24");
+    await expect(dialog.getByRole("button", { name: "2 pages (48)" })).toBeDisabled();
+    await dialog.getByLabel("How many cards").fill("10");
+    await expect(dialog.getByText("10 cards on 1 page")).toBeVisible();
+    await dialog.getByRole("button", { name: "Print 10 cards" }).click();
     await expect(page).toHaveURL(/\/dashboard\/vouchers\/print\?selection=1$/);
-    await expect(cards(page)).toHaveCount(2);
-    await expect(cards(page).nth(0)).toContainText("CODE2");
-    await expect(cards(page).nth(1)).toContainText("OTHER1");
+    expect(body).toEqual({ packageId: 1, count: 10 });
+    await expect(cards(page)).toHaveCount(10);
+    await expect(cards(page).first()).toContainText("D01");
   });
 
-  test("batch picker only offers batches with printable vouchers", async ({ page, api }) => {
-    mock(api, LIST);
+  test("plan counts leave out printed and sold cards", async ({ page }) => {
     await page.goto("/dashboard/vouchers");
-    const picker = page.getByLabel("Batch to print");
-    await expect(picker.locator("option", { hasText: "BATCH-AB12 (2)" })).toHaveCount(1);
-    await expect(picker.locator("option", { hasText: "BATCH-OTHER (1)" })).toHaveCount(1);
-    await expect(picker.locator("option", { hasText: "BATCH-USED" })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: /Print batch/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Print cards" }).click();
+    const plan = page.getByRole("dialog").getByLabel("Plan");
+    await expect(plan.locator("option", { hasText: "WEEKLY · 5 ready to print" })).toHaveCount(1);
+    await expect(plan.locator("option", { hasText: "DAILY · 30 ready to print" })).toHaveCount(1);
+  });
+
+  test("printed cards have their own tab and label", async ({ page }) => {
+    await page.goto("/dashboard/vouchers");
+    await page.getByRole("tab", { name: /^Printed/ }).click();
+    await expect(page.getByRole("row", { name: /WPRINTED1/ })).toBeVisible();
+    await expect(page.getByRole("row", { name: /WPRINTED2/ })).toBeVisible();
+    await expect(page.getByRole("row", { name: /WPRINTED1/ }).getByText("Printed", { exact: true })).toBeVisible();
+    await expect(page.getByRole("row", { name: /D01/ })).toHaveCount(0);
+  });
+
+  test("prints ticked vouchers, including reprints", async ({ page, api }) => {
+    let body: unknown = null;
+    api.on("POST", "/api/vouchers/print", (req: Request) => {
+      body = req.postDataJSON();
+      return LIST.filter((x) => ["D02", "WPRINTED1"].includes(x.code));
+    });
+    await page.goto("/dashboard/vouchers");
+    await page.getByRole("tab", { name: /^All/ }).click();
+    await page.getByLabel("Select D02").check();
+    await page.getByPlaceholder("Search code, plan or customer").fill("WPRINTED1");
+    await page.getByLabel("Select WPRINTED1").check();
+    await page.getByRole("button", { name: "Print selected" }).click();
+    await expect(page).toHaveURL(/\/dashboard\/vouchers\/print\?selection=1$/);
+    expect(body).toEqual({ codes: ["D02", "WPRINTED1"] });
+    await expect(cards(page)).toHaveCount(2);
+  });
+
+  test("explains when a plan has nothing left to print", async ({ page, api }) => {
+    api.on("POST", "/api/vouchers/print", { status: 409, body: { message: "No unprinted vouchers left for this plan. Generate more first." } });
+    await page.goto("/dashboard/vouchers");
+    await page.getByRole("button", { name: "Print cards" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Plan").selectOption({ label: "WEEKLY · 5 ready to print" });
+    await dialog.getByRole("button", { name: "Print 5 cards" }).click();
+    await expect(dialog.getByText("No unprinted vouchers left for this plan")).toBeVisible();
+    await expect(page).toHaveURL(/\/dashboard\/vouchers$/);
   });
 });

@@ -334,6 +334,45 @@ public class VoucherService {
                 v.getCustomer() == null ? null : v.getCustomer().getName(),
                 v.getCustomer() == null ? null : v.getCustomer().getPhone(),
                 v.getBatchReference(), v.getSaleType() == null ? "INVENTORY" : v.getSaleType(),
-                v.getDelivery() == null ? "MANUAL" : v.getDelivery(), Boolean.TRUE.equals(v.getArchived()));
+                v.getDelivery() == null ? "MANUAL" : v.getDelivery(), Boolean.TRUE.equals(v.getArchived()), v.getPrintedAt());
+    }
+
+    /** Sale channels whose unused codes are still the owner's stock (null = legacy inventory). */
+    private static boolean inStock(Voucher v) {
+        String sale = v.getSaleType();
+        return STATUS_UNUSED.equals(v.getStatus()) && !Boolean.TRUE.equals(v.getArchived()) && v.getCustomer() == null
+                && (sale == null || "INVENTORY".equals(sale) || "GIVEAWAY".equals(sale));
+    }
+
+    /**
+     * Marks codes as printed on physical cards and returns them in print order.
+     * With a plan and count it takes that many never-printed, in-stock inventory codes of the plan
+     * (409 when none are left). With codes it prints the ticked in-stock ones (reprints allowed,
+     * keeping the first print date) and silently drops sold, used, assigned or foreign codes.
+     * The tenant row is locked so two print runs at once never share a code.
+     */
+    @Transactional
+    public List<VoucherResponse> markPrinted(Long tenantId, Long packageId, Integer count, List<String> codes) {
+        tenantRepository.lockForVoucherPrint(tenantId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tenant not found"));
+        List<Voucher> picked;
+        if (codes != null && !codes.isEmpty()) {
+            Map<String, Voucher> byCode = new HashMap<>();
+            for (Voucher v : voucherRepository.findAllByTenantIdAndCodeIn(tenantId, new LinkedHashSet<>(codes))) byCode.put(v.getCode(), v);
+            picked = new ArrayList<>();
+            for (String code : new LinkedHashSet<>(codes)) {
+                Voucher v = byCode.get(code);
+                if (v != null && inStock(v)) picked.add(v);
+            }
+        } else {
+            if (packageId == null || count == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a plan and how many cards to print");
+            packagePlanRepository.findByIdAndTenantId(packageId, tenantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Plan not found"));
+            picked = voucherRepository.findUnprintedStock(tenantId, packageId, org.springframework.data.domain.PageRequest.of(0, count));
+            if (picked.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "No unprinted vouchers left for this plan. Generate more first.");
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        for (Voucher v : picked) if (v.getPrintedAt() == null) v.setPrintedAt(now);
+        voucherRepository.saveAll(picked);
+        return picked.stream().map(this::toResponse).toList();
     }
 }

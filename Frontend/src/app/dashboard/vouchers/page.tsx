@@ -11,20 +11,21 @@ import { Dialog } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
 import { useResource, Table, Badge, ErrorNotice, button, buttonGhost, field, date, message, FilterTabs, PageHeader, label, StatCard, ugx, humanize } from "@/components/BillingUI";
 import { Plus, DownloadSimple, Ticket, CheckCircle, Clock, Money, Copy, Archive, Printer } from "@/components/icons";
-import { PRINT_SELECTION_KEY, isPrintable } from "@/lib/voucherCards";
+import { startPrint } from "@/lib/voucherCards";
+import { PrintCardsDialog } from "@/components/PrintCardsDialog";
 import { PAYMENT_METHODS } from "@/lib/paymentMethods";
 
-interface Voucher { id: number; code: string; status: string; packageId?: number; packageName: string; price: number; customerId: number | null; customerName: string | null; customerPhone: string | null; batchReference: string | null; saleType: string; delivery: string; archived: boolean; createdAt: string; firstLogin: string | null; expiresAt: string | null }
+interface Voucher { id: number; code: string; status: string; packageId?: number; packageName: string; price: number; customerId: number | null; customerName: string | null; customerPhone: string | null; batchReference: string | null; saleType: string; delivery: string; archived: boolean; createdAt: string; firstLogin: string | null; expiresAt: string | null; printedAt?: string | null }
 interface Customer { id: number; name: string }
 interface Router { id: number; name: string }
 
-const tabs = ["AVAILABLE", "ONLINE", "WALK_IN", "EXPIRED", "ARCHIVED", "GIVEAWAY", "ALL"];
-const matches = (voucher: Voucher, tab: string) => tab === "ALL" ? true : tab === "ARCHIVED" ? voucher.archived : voucher.archived ? false : tab === "AVAILABLE" ? voucher.status === "unused" && voucher.saleType !== "GIVEAWAY" : tab === "EXPIRED" ? ["expired", "revoked"].includes(voucher.status) : voucher.saleType === tab;
+const tabs = ["AVAILABLE", "PRINTED", "ONLINE", "WALK_IN", "EXPIRED", "ARCHIVED", "GIVEAWAY", "ALL"];
+const matches = (voucher: Voucher, tab: string) => tab === "ALL" ? true : tab === "ARCHIVED" ? voucher.archived : voucher.archived ? false : tab === "AVAILABLE" ? voucher.status === "unused" && voucher.saleType !== "GIVEAWAY" : tab === "PRINTED" ? voucher.status === "unused" && !!voucher.printedAt : tab === "EXPIRED" ? ["expired", "revoked"].includes(voucher.status) : voucher.saleType === tab;
 const statusTone = (status: string) => status === "active" ? "blue" : status === "unused" ? "green" : status === "revoked" ? "red" : "amber";
 const STATUS_LABEL: Record<string, string> = { unused: "Ready", active: "In use", expired: "Expired", revoked: "Revoked", used: "Used up" };
 const statusLabel = (status: string) => STATUS_LABEL[status] ?? humanize(status);
 const CHANNEL_LABEL: Record<string, string> = { INVENTORY: "In stock", ONLINE: "Sold online", WALK_IN: "Walk-in", GIVEAWAY: "Giveaway" };
-const TAB_LABEL: Record<string, string> = { AVAILABLE: "Ready to sell", ONLINE: "Sold online", WALK_IN: "Walk-in", EXPIRED: "Expired", ARCHIVED: "Archived", GIVEAWAY: "Giveaway", ALL: "All" };
+const TAB_LABEL: Record<string, string> = { AVAILABLE: "Ready to sell", PRINTED: "Printed", ONLINE: "Sold online", WALK_IN: "Walk-in", EXPIRED: "Expired", ARCHIVED: "Archived", GIVEAWAY: "Giveaway", ALL: "All" };
 
 export default function VouchersPage() {
   const { data, loading, error, load } = useResource<Voucher>("/api/vouchers");
@@ -39,8 +40,8 @@ export default function VouchersPage() {
   const [router, setRouter] = useState("");
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("CASH");
-  const [busy, setBusy] = useState<"sale" | "assign" | "">("");
-  const [printBatch, setPrintBatch] = useState("");
+  const [busy, setBusy] = useState<"sale" | "assign" | "print" | "">("");
+  const [printing, setPrinting] = useState(false);
   const nav = useRouter();
   const toast = useToast();
   const { confirm, dialog } = useConfirmDialog();
@@ -113,23 +114,17 @@ export default function VouchersPage() {
     });
   }, [data, tab, selectedPackage]);
   const selectedVoucher = data.find((voucher) => voucher.code === selected[0]);
-  /* Batches that still have codes to print, newest first, with how many would print. */
-  const printableBatches = useMemo(() => {
-    const byRef = new Map<string, { count: number; latest: string }>();
-    for (const voucher of data) {
-      if (!voucher.batchReference || !isPrintable(voucher)) continue;
-      const entry = byRef.get(voucher.batchReference) ?? { count: 0, latest: "" };
-      entry.count += 1;
-      if (voucher.createdAt > entry.latest) entry.latest = voucher.createdAt;
-      byRef.set(voucher.batchReference, entry);
-    }
-    return [...byRef.entries()].map(([ref, e]) => ({ ref, ...e })).sort((a, b) => b.latest.localeCompare(a.latest));
-  }, [data]);
-  const pickedBatch = printableBatches.find((b) => b.ref === printBatch);
-  const printSelected = () => {
-    try { sessionStorage.setItem(PRINT_SELECTION_KEY, JSON.stringify(selected)); } catch { /* storage blocked: the print page shows nothing to print */ }
-    nav.push("/dashboard/vouchers/print?selection=1");
-  };
+  const printSelected = singleFlight(async () => {
+    if (!selected.length || busy) return;
+    setBusy("print"); setNote("");
+    try {
+      const { data: printed } = await api.post<Voucher[]>("/api/vouchers/print", { codes: selected });
+      if (!printed.length) { setNote("None of the selected vouchers can be printed: they have been used, sold or assigned."); setBusy(""); return; }
+      mutateCache.voucherChanged();
+      startPrint(printed.map((v) => v.code), nav.push);
+    } catch (err) { setNote(message(err)); setBusy(""); }
+  });
+
   const totals = useMemo(() => ({
     available: data.filter((voucher) => matches(voucher, "AVAILABLE")).length,
     inUse: data.filter((voucher) => voucher.status === "active" && !voucher.archived).length,
@@ -140,13 +135,7 @@ export default function VouchersPage() {
   return <div className="mx-auto max-w-7xl space-y-6">
     {dialog}
     <PageHeader title="Vouchers" description="Access codes you sell or hand out." action={<div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-      {printableBatches.length > 0 && <>
-        <select aria-label="Batch to print" value={printBatch} onChange={(event) => setPrintBatch(event.target.value)} className={`${field} !mt-0 sm:w-56`}>
-          <option value="">Print a batch…</option>
-          {printableBatches.map((b) => <option key={b.ref} value={b.ref}>{b.ref} ({b.count})</option>)}
-        </select>
-        {pickedBatch && <Link href={`/dashboard/vouchers/print?batch=${encodeURIComponent(pickedBatch.ref)}`} className={buttonGhost}><Printer size={15} aria-hidden="true" /> Print batch ({pickedBatch.count})</Link>}
-      </>}
+      <button type="button" onClick={() => setPrinting(true)} className={`${buttonGhost} w-full sm:w-auto`}><Printer size={15} aria-hidden="true" /> Print cards</button>
       <Link href="/dashboard/vouchers/new" className={`${button} w-full sm:w-auto`}><Plus size={15} aria-hidden="true" /> Generate vouchers</Link>
     </div>} />
     <ErrorNotice text={error || note} />
@@ -198,7 +187,7 @@ export default function VouchersPage() {
       <select aria-label="Customer for voucher assignment" value={customer} onChange={(event) => setCustomer(event.target.value)} className={`${field} !mt-0 bg-white lg:max-w-xs`}><option value="">Choose customer to assign</option>{customers.data.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
       <button disabled={!customer || !!busy} onClick={() => void assign()} className={button}><BusyLabel busy={busy === "assign"} label="Assigning…">Assign selected</BusyLabel></button>
       <button disabled={!!busy} onClick={exportCsv} className={buttonGhost}><DownloadSimple size={15} aria-hidden="true" /> Export CSV</button>
-      <button disabled={!!busy} onClick={printSelected} className={buttonGhost}><Printer size={15} aria-hidden="true" /> Print cards</button>
+      <button disabled={!!busy} onClick={printSelected} className={buttonGhost}><BusyLabel busy={busy === "print"} label="Preparing…"><Printer size={15} aria-hidden="true" /> Print selected</BusyLabel></button>
       {selected.length === 1 && selectedVoucher?.status === "unused" && selectedVoucher.saleType === "INVENTORY" && <button onClick={() => { setAmount(String(selectedVoucher.price || "")); setSale(true); }} className={`${buttonGhost} lg:ml-auto`}>Record walk-in sale</button>}
     </section>}
 
@@ -207,12 +196,14 @@ export default function VouchersPage() {
       { label: "Voucher", render: (voucher) => <div className="flex min-w-36 items-center gap-2"><button title="Copy voucher code" aria-label={`Copy ${voucher.code}`} onClick={() => { void navigator.clipboard.writeText(voucher.code); toast("success", `Copied ${voucher.code}.`); }} className="rounded-md p-1 text-[var(--fg-faint)] hover:bg-[var(--fill)] hover:text-[var(--fg)]"><Copy className="h-3.5 w-3.5" /></button><span><span className="num block font-semibold tracking-wide text-[var(--fg)]">{voucher.code}</span>{/* Phones drop the Plan and Status columns. */}<span className="block text-[11px] text-[var(--fg-muted)] sm:hidden">{voucher.packageName} · {statusLabel(voucher.status)}</span></span></div> },
       { label: "Plan", hideBelow: "sm", render: (voucher) => <span><span className="block font-medium text-[var(--fg)]">{voucher.packageName}</span><span className="num text-[11px] text-[var(--fg-muted)]">{ugx(voucher.price)}</span></span> },
       { label: "Status", hideBelow: "sm", render: (voucher) => <Badge dot tone={statusTone(voucher.status)}>{statusLabel(voucher.status)}</Badge> },
-      { label: "Channel", hideBelow: "md", render: (voucher) => <Badge tone="slate">{CHANNEL_LABEL[voucher.saleType] ?? humanize(voucher.saleType)}</Badge> },
+      { label: "Channel", hideBelow: "md", render: (voucher) => <span className="flex flex-wrap gap-1"><Badge tone="slate">{CHANNEL_LABEL[voucher.saleType] ?? humanize(voucher.saleType)}</Badge>{voucher.printedAt && voucher.status === "unused" && <Badge tone="blue">Printed</Badge>}</span> },
       { label: "Customer", hideBelow: "md", render: (voucher) => voucher.customerName ? <span><span className="block">{voucher.customerName}</span>{voucher.customerPhone && <span className="num text-[11px] text-[var(--fg-muted)]">{voucher.customerPhone}</span>}</span> : <span className="text-[var(--fg-faint)]">Unassigned</span> },
       { label: "Batch", hideBelow: "lg", render: (voucher) => <span className="num text-xs text-[var(--fg-muted)]">{voucher.batchReference || "—"}</span> },
       { label: "Timeline", hideBelow: "lg", render: (voucher) => <span className="text-xs"><span className="block text-[var(--fg-muted)]">Created {date(voucher.createdAt)}</span><span className="block text-[var(--fg-faint)]">{voucher.expiresAt ? `Expires ${date(voucher.expiresAt)}` : voucher.firstLogin ? `First used ${date(voucher.firstLogin)}` : "Not activated"}</span></span> },
       { label: "", align: "right", className: "w-24", render: (voucher) => ["expired", "revoked"].includes(voucher.status) && !voucher.archived ? <button onClick={() => archiveVoucher(voucher)} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-[var(--fg-muted)] hover:bg-[var(--fill)]"><Archive className="h-3.5 w-3.5" />Archive</button> : <button disabled={["expired", "revoked"].includes(voucher.status)} onClick={() => revoke(voucher)} className="min-h-9 rounded-lg px-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-30">Revoke</button> },
     ]} />
+
+    {printing && <PrintCardsDialog vouchers={data} onClose={() => setPrinting(false)} />}
 
     {sale && selectedVoucher && <Dialog title="Record walk-in sale" description={`Voucher ${selectedVoucher.code} · ${selectedVoucher.packageName}`} onClose={() => { if (!busy) setSale(false); }}>
       <form onSubmit={sell} className="space-y-4">

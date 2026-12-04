@@ -57,6 +57,16 @@ public class VoucherController {
     public void assign(@AuthenticationPrincipal TenantPrincipal p,@Valid @RequestBody BulkAssignmentRequest r) {
         voucherService.assign(p.getTenantId(),r.codes(),r.customerId());
     }
+    public record PrintRequest(Long packageId,
+            @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(1000) Integer count,
+            @jakarta.validation.constraints.Size(max = 1000) List<String> codes) {}
+
+    /** Marks vouchers as printed on physical cards: a plan and count, or ticked codes. */
+    @PostMapping("/print")
+    public List<VoucherResponse> print(@AuthenticationPrincipal TenantPrincipal p, @Valid @RequestBody PrintRequest r) {
+        return voucherService.markPrinted(p.getTenantId(), r.packageId(), r.count(), r.codes());
+    }
+
     @PostMapping("/{code}/archive")
     public void archive(@AuthenticationPrincipal TenantPrincipal p,@PathVariable String code) { voucherService.archive(p.getTenantId(),code); }
 
