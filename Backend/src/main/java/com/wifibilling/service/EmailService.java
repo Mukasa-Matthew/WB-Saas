@@ -20,7 +20,14 @@ import java.util.Map;
 @Service
 public class EmailService {
 
-    private final RestTemplate rest = new RestTemplate();
+    private final RestTemplate rest;
+
+    /** A file sent with an email (e.g. a PDF receipt). */
+    public record Attachment(String name, byte[] content) {}
+
+    public EmailService() { this(new RestTemplate()); }
+
+    EmailService(RestTemplate rest) { this.rest = rest; }
 
     @Value("${brevo.api-key:}")
     private String apiKey;
@@ -32,6 +39,11 @@ public class EmailService {
     public boolean configured() { return apiKey != null && !apiKey.isBlank(); }
 
     public void send(String toEmail, String subject, String htmlContent) {
+        send(toEmail, subject, htmlContent, List.of());
+    }
+
+    /** Sends an email with files attached (Brevo takes them base64-encoded with their file names). */
+    public void send(String toEmail, String subject, String htmlContent, List<Attachment> attachments) {
         if (!configured()) {
             log.warn("Email not sent — BREVO_API_KEY not configured. To={} Subject={}", toEmail, subject);
             return;
@@ -40,11 +52,16 @@ public class EmailService {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("api-key", apiKey);
-            Map<String, Object> payload = Map.of(
-                    "sender", Map.of("email", senderEmail, "name", senderName),
-                    "to", List.of(Map.of("email", toEmail)),
-                    "subject", subject,
-                    "htmlContent", htmlContent);
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("sender", Map.of("email", senderEmail, "name", senderName));
+            payload.put("to", List.of(Map.of("email", toEmail)));
+            payload.put("subject", subject);
+            payload.put("htmlContent", htmlContent);
+            if (attachments != null && !attachments.isEmpty()) {
+                payload.put("attachment", attachments.stream()
+                        .map(a -> Map.of("name", a.name(), "content", java.util.Base64.getEncoder().encodeToString(a.content())))
+                        .toList());
+            }
             rest.postForEntity("https://api.brevo.com/v3/smtp/email",
                     new HttpEntity<>(payload, headers), String.class);
         } catch (Exception e) {

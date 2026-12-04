@@ -243,6 +243,31 @@ public class SubscriptionServiceTest {
     }
 
     @Test
+    @DisplayName("A paid renewal emails the tenant a PDF receipt")
+    void renewalEmailsAPdfReceipt() {
+        Subscription sub = Subscription.builder().id(1L).tenant(tenant).status(Subscription.STATUS_ACTIVE)
+                .plan(defaultPlan).expiresAt(OffsetDateTime.now().plusDays(2)).build();
+        SubscriptionCheckout checkout = SubscriptionCheckout.builder()
+                .id(108L).tenant(tenant).plan(defaultPlan).reference(REF)
+                .amount(50000L).phone("+256700000002").status(SubscriptionCheckout.STATUS_PENDING).build();
+        lenient().when(subs.findByTenantId(2L)).thenReturn(Optional.of(sub));
+        when(invoices.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(payments.save(any())).thenAnswer(i -> { SubscriptionPayment p = i.getArgument(0); p.setId(79L); return p; });
+        checkoutIsStored(checkout);
+        when(marzPay.getTransaction(any(), eq(REF))).thenReturn(providerSays("completed", 50000L));
+        when(emailService.configured()).thenReturn(true);
+        when(emailTemplates.subscriptionReceiptEmail(any(), any(), anyLong(), any(), any())).thenReturn("<p>receipt</p>");
+
+        service.confirmSubscriptionCheckout(REF, callback("completed"));
+
+        verify(emailTemplates).subscriptionReceiptEmail(eq("Trent Hotspot"), any(), eq(50000L), eq("AP-R-" + java.time.Year.now(SubscriptionService.TIMEZONE_KAMPALA) + "-000079"), any());
+        verify(emailService).send(eq("trent@example.com"), contains("AP-R-"), eq("<p>receipt</p>"),
+                argThat(list -> list.size() == 1
+                        && list.get(0).name().equals("AirPairy-receipt-AP-R-" + java.time.Year.now(SubscriptionService.TIMEZONE_KAMPALA) + "-000079.pdf")
+                        && new String(list.get(0).content(), 0, 4).equals("%PDF")));
+    }
+
+    @Test
     @DisplayName("Paying from the wallet takes the price, extends the subscription and credits platform earnings in full")
     void walletPaymentExtendsTheSubscription() {
         OffsetDateTime now = OffsetDateTime.now();
