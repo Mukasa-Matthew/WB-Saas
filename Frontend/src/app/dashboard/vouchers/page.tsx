@@ -4,12 +4,14 @@ import { mutateCache } from "@/lib/cacheInvalidation";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import api from "@/lib/api";
 import { useConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
 import { useResource, Table, Badge, ErrorNotice, button, buttonGhost, field, date, message, FilterTabs, PageHeader, label, StatCard, ugx, humanize } from "@/components/BillingUI";
-import { Plus, DownloadSimple, Ticket, CheckCircle, Clock, Money, Copy, Archive } from "@/components/icons";
+import { Plus, DownloadSimple, Ticket, CheckCircle, Clock, Money, Copy, Archive, Printer } from "@/components/icons";
+import { PRINT_SELECTION_KEY, isPrintable } from "@/lib/voucherCards";
 import { PAYMENT_METHODS } from "@/lib/paymentMethods";
 
 interface Voucher { id: number; code: string; status: string; packageId?: number; packageName: string; price: number; customerId: number | null; customerName: string | null; customerPhone: string | null; batchReference: string | null; saleType: string; delivery: string; archived: boolean; createdAt: string; firstLogin: string | null; expiresAt: string | null }
@@ -38,6 +40,8 @@ export default function VouchersPage() {
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("CASH");
   const [busy, setBusy] = useState<"sale" | "assign" | "">("");
+  const [printBatch, setPrintBatch] = useState("");
+  const nav = useRouter();
   const toast = useToast();
   const { confirm, dialog } = useConfirmDialog();
 
@@ -109,6 +113,23 @@ export default function VouchersPage() {
     });
   }, [data, tab, selectedPackage]);
   const selectedVoucher = data.find((voucher) => voucher.code === selected[0]);
+  /* Batches that still have codes to print, newest first, with how many would print. */
+  const printableBatches = useMemo(() => {
+    const byRef = new Map<string, { count: number; latest: string }>();
+    for (const voucher of data) {
+      if (!voucher.batchReference || !isPrintable(voucher)) continue;
+      const entry = byRef.get(voucher.batchReference) ?? { count: 0, latest: "" };
+      entry.count += 1;
+      if (voucher.createdAt > entry.latest) entry.latest = voucher.createdAt;
+      byRef.set(voucher.batchReference, entry);
+    }
+    return [...byRef.entries()].map(([ref, e]) => ({ ref, ...e })).sort((a, b) => b.latest.localeCompare(a.latest));
+  }, [data]);
+  const pickedBatch = printableBatches.find((b) => b.ref === printBatch);
+  const printSelected = () => {
+    try { sessionStorage.setItem(PRINT_SELECTION_KEY, JSON.stringify(selected)); } catch { /* storage blocked: the print page shows nothing to print */ }
+    nav.push("/dashboard/vouchers/print?selection=1");
+  };
   const totals = useMemo(() => ({
     available: data.filter((voucher) => matches(voucher, "AVAILABLE")).length,
     inUse: data.filter((voucher) => voucher.status === "active" && !voucher.archived).length,
@@ -118,7 +139,16 @@ export default function VouchersPage() {
 
   return <div className="mx-auto max-w-7xl space-y-6">
     {dialog}
-    <PageHeader title="Vouchers" description="Access codes you sell or hand out." action={<Link href="/dashboard/vouchers/new" className={`${button} w-full sm:w-auto`}><Plus size={15} aria-hidden="true" /> Generate vouchers</Link>} />
+    <PageHeader title="Vouchers" description="Access codes you sell or hand out." action={<div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+      {printableBatches.length > 0 && <>
+        <select aria-label="Batch to print" value={printBatch} onChange={(event) => setPrintBatch(event.target.value)} className={`${field} !mt-0 sm:w-56`}>
+          <option value="">Print a batch…</option>
+          {printableBatches.map((b) => <option key={b.ref} value={b.ref}>{b.ref} ({b.count})</option>)}
+        </select>
+        {pickedBatch && <Link href={`/dashboard/vouchers/print?batch=${encodeURIComponent(pickedBatch.ref)}`} className={buttonGhost}><Printer size={15} aria-hidden="true" /> Print batch ({pickedBatch.count})</Link>}
+      </>}
+      <Link href="/dashboard/vouchers/new" className={`${button} w-full sm:w-auto`}><Plus size={15} aria-hidden="true" /> Generate vouchers</Link>
+    </div>} />
     <ErrorNotice text={error || note} />
 
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -168,6 +198,7 @@ export default function VouchersPage() {
       <select aria-label="Customer for voucher assignment" value={customer} onChange={(event) => setCustomer(event.target.value)} className={`${field} !mt-0 bg-white lg:max-w-xs`}><option value="">Choose customer to assign</option>{customers.data.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
       <button disabled={!customer || !!busy} onClick={() => void assign()} className={button}><BusyLabel busy={busy === "assign"} label="Assigning…">Assign selected</BusyLabel></button>
       <button disabled={!!busy} onClick={exportCsv} className={buttonGhost}><DownloadSimple size={15} aria-hidden="true" /> Export CSV</button>
+      <button disabled={!!busy} onClick={printSelected} className={buttonGhost}><Printer size={15} aria-hidden="true" /> Print cards</button>
       {selected.length === 1 && selectedVoucher?.status === "unused" && selectedVoucher.saleType === "INVENTORY" && <button onClick={() => { setAmount(String(selectedVoucher.price || "")); setSale(true); }} className={`${buttonGhost} lg:ml-auto`}>Record walk-in sale</button>}
     </section>}
 

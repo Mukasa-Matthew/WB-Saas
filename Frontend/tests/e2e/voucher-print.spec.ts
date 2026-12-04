@@ -119,3 +119,42 @@ test.describe("Print voucher cards", () => {
     expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
   });
 });
+
+test.describe("Vouchers page: print entry points", () => {
+  const LIST = [
+    v("CODE1"), v("CODE2"),
+    v("OTHER1", { batchReference: "BATCH-OTHER", createdAt: "2026-12-01T09:00:00Z" }),
+    v("USED1", { batchReference: "BATCH-USED", status: "expired" }),
+  ];
+
+  test("prints a whole batch from the vouchers page", async ({ page, api }) => {
+    mock(api, LIST);
+    await page.goto("/dashboard/vouchers");
+    await page.getByLabel("Batch to print").selectOption("BATCH-AB12");
+    await page.getByRole("link", { name: "Print batch (2)" }).click();
+    await expect(page).toHaveURL(/\/dashboard\/vouchers\/print\?batch=BATCH-AB12$/);
+    await expect(cards(page)).toHaveCount(2);
+  });
+
+  test("prints ticked vouchers", async ({ page, api }) => {
+    mock(api, LIST);
+    await page.goto("/dashboard/vouchers");
+    await page.getByLabel("Select CODE2").check();
+    await page.getByLabel("Select OTHER1").check();
+    await page.getByRole("button", { name: "Print cards" }).click();
+    await expect(page).toHaveURL(/\/dashboard\/vouchers\/print\?selection=1$/);
+    await expect(cards(page)).toHaveCount(2);
+    await expect(cards(page).nth(0)).toContainText("CODE2");
+    await expect(cards(page).nth(1)).toContainText("OTHER1");
+  });
+
+  test("batch picker only offers batches with printable vouchers", async ({ page, api }) => {
+    mock(api, LIST);
+    await page.goto("/dashboard/vouchers");
+    const picker = page.getByLabel("Batch to print");
+    await expect(picker.locator("option", { hasText: "BATCH-AB12 (2)" })).toHaveCount(1);
+    await expect(picker.locator("option", { hasText: "BATCH-OTHER (1)" })).toHaveCount(1);
+    await expect(picker.locator("option", { hasText: "BATCH-USED" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Print batch/ })).toHaveCount(0);
+  });
+});
