@@ -7,15 +7,21 @@ export const CARDS_PER_SHEET = 24;
 
 export interface PrintableVoucher {
   code: string; status: string; archived: boolean; packageId?: number; packageName: string;
-  price: number; saleType: string; batchReference: string | null;
+  price: number; saleType: string; batchReference: string | null; customerId?: number | null;
 }
 
 export interface VoucherCardData {
   code: string; packageName: string; priceLabel: string; batchReference: string | null; position: string;
 }
 
-/** Only codes nobody has used yet belong on paper. */
-export const isPrintable = (v: PrintableVoucher) => v.status === "unused" && !v.archived;
+/**
+ * Only codes still in stock belong on paper. A sold voucher stays "unused" until its first
+ * login (walk-in, online and school sales only change saleType), so the sale channel and
+ * customer assignment matter as much as the status: a paid code printed again is a dead card.
+ */
+const IN_STOCK = new Set(["INVENTORY", "GIVEAWAY"]);
+export const isPrintable = (v: PrintableVoucher) =>
+  v.status === "unused" && !v.archived && IN_STOCK.has(v.saleType) && v.customerId == null;
 
 /**
  * Cards for the printable vouchers, in the given order, numbered over the printed set

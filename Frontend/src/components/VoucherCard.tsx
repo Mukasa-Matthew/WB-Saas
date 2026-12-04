@@ -14,7 +14,7 @@ export function VoucherCard({ card, businessName, logoUrl, ssid, supportPhone }:
         {logoUrl && <img src={logoUrl} alt="" className="vc-logo" />}
         <span className="vc-name">{businessName}</span>
       </div>
-      <div className="vc-plan">{card.packageName} · {card.priceLabel}</div>
+      <div className="vc-plan"><span className="vc-plan-name">{card.packageName}</span>{" "}<span>·</span>{" "}<span data-testid="voucher-price" className="vc-price">{card.priceLabel}</span></div>
       <div className="vc-code">{card.code}</div>
       <ol className="vc-steps">
         <li>1. {ssid ? <>Connect to &quot;{ssid}&quot;</> : "Connect to the WiFi"}</li>

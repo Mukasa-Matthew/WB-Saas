@@ -1,10 +1,10 @@
-import { test, expect, type MockApi } from "./fixtures";
+import { test, expect, ACTIVE_SUBSCRIPTION, type MockApi } from "./fixtures";
 
-type V = { code: string; status: string; archived: boolean; packageId: number; packageName: string; price: number; saleType: string; batchReference: string | null; createdAt: string };
+type V = { code: string; status: string; archived: boolean; packageId: number; packageName: string; price: number; saleType: string; batchReference: string | null; customerId: number | null; createdAt: string };
 
 const v = (code: string, overrides: Partial<V> = {}): V => ({
   code, status: "unused", archived: false, packageId: 1, packageName: "1 Day Unlimited", price: 1000,
-  saleType: "INVENTORY", batchReference: "BATCH-AB12", createdAt: "2026-12-04T09:00:00Z", ...overrides,
+  saleType: "INVENTORY", batchReference: "BATCH-AB12", customerId: null, createdAt: "2026-12-04T09:00:00Z", ...overrides,
 });
 
 const SETTINGS = { name: "Zone8 WiFi", supportPhone: "0755 000 000", hasLogo: false };
@@ -40,7 +40,52 @@ test.describe("Print voucher cards", () => {
     await expect(cards(page).nth(0)).toContainText("BATCH-AB12 · 1/2");
     await expect(cards(page).nth(1)).toContainText("CODE4");
     await expect(cards(page).nth(1)).toContainText("BATCH-AB12 · 2/2");
-    await expect(page.getByText("2 vouchers skipped because they were used or archived")).toBeVisible();
+    await expect(page.getByText("2 vouchers skipped because they were used, sold or archived")).toBeVisible();
+  });
+
+  test("never prints codes that were already sold or given out", async ({ page, api }) => {
+    mock(api, [
+      v("FRESH1"), v("WALKIN1", { saleType: "WALK_IN" }), v("ONLINE1", { saleType: "ONLINE" }),
+      v("STAFF1", { saleType: "SCHOOL_STAFF" }), v("ASSIGNED1", { customerId: 7 }), v("GIFT1", { saleType: "GIVEAWAY" }),
+    ]);
+    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await expect(cards(page)).toHaveCount(2);
+    await expect(cards(page).nth(0)).toContainText("FRESH1");
+    await expect(cards(page).nth(1)).toContainText("GIFT1");
+    await expect(page.getByText("4 vouchers skipped because they were used, sold or archived")).toBeVisible();
+  });
+
+  test("ticked vouchers that were sold are skipped too", async ({ page, api }) => {
+    mock(api, [v("FRESH1"), v("WALKIN1", { saleType: "WALK_IN" }), v("ONLINE1", { saleType: "ONLINE" })]);
+    await page.addInitScript(() => sessionStorage.setItem("wb_print_codes", JSON.stringify(["FRESH1", "WALKIN1", "ONLINE1"])));
+    await page.goto("/dashboard/vouchers/print?selection=1");
+    await expect(cards(page)).toHaveCount(1);
+    await expect(cards(page).first()).toContainText("FRESH1");
+    await expect(page.getByText("2 vouchers skipped because they were used, sold or archived")).toBeVisible();
+  });
+
+  test("a long package name never hides the price", async ({ page, api }) => {
+    mock(api, [v("CODE1", { packageName: "Weekly Unlimited Night Bundle For Students (7 Days)", price: 10000 })]);
+    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    const card = cards(page).first();
+    const price = card.getByTestId("voucher-price");
+    await expect(price).toHaveText("UGX 10,000");
+    const [c, p] = [await card.boundingBox(), await price.boundingBox()];
+    expect(p!.x + p!.width).toBeLessThanOrEqual(c!.x + c!.width);
+    expect(await price.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
+  test("prints only the sheets, one A4 page per 24 cards, even with the subscription banner", async ({ page, api }) => {
+    api.on("GET", "/api/subscription", { ...ACTIVE_SUBSCRIPTION, isExpired: true, status: "EXPIRED", displayStatus: "Expired" });
+    mock(api, Array.from({ length: 25 }, (_, i) => v(`CODE${String(i + 1).padStart(2, "0")}`)));
+    await page.goto("/dashboard/vouchers/print?batch=BATCH-AB12");
+    await expect(cards(page)).toHaveCount(25);
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("button", { name: "Print", exact: true })).toBeHidden();
+    await expect(page.getByRole("alert").filter({ hasText: "suspended" })).toBeHidden();
+    const pdf = await page.pdf({ format: "A4", preferCSSPageSize: true });
+    const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    expect(pages).toBe(2);
   });
 
   test("omits logo and help line when not set", async ({ page, api }) => {

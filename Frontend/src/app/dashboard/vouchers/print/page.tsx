@@ -14,7 +14,7 @@ interface Router { id: number; name: string; wifiSsid?: string | null }
 /* A4 sheet of 3 × 8 cards with dashed cut lines; on screen it is a preview with a shadow. */
 const SHEET_CSS = `
 @page { size: A4; margin: 0; }
-.vc-sheet { width: 210mm; height: 297mm; padding: 8mm; box-sizing: border-box; background: #fff; color: #000;
+.vc-sheet { width: 210mm; height: 296mm; overflow: hidden; padding: 8mm; box-sizing: border-box; background: #fff; color: #000;
   display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(8, 1fr); margin: 0 auto 16px;
   box-shadow: 0 1px 6px rgba(15, 23, 42, .18); }
 .vc-card { border: 1px dashed #666; margin: -0.5px; padding: 2mm 3mm; display: flex; flex-direction: column;
@@ -22,7 +22,9 @@ const SHEET_CSS = `
 .vc-brand { display: flex; align-items: center; gap: 1.5mm; min-width: 0; }
 .vc-logo { height: 5mm; width: auto; max-width: 14mm; object-fit: contain; }
 .vc-name { font-size: 8.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vc-plan { font-size: 7pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-plan { font-size: 7pt; display: flex; gap: 1mm; min-width: 0; white-space: nowrap; }
+.vc-plan-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vc-price { flex-shrink: 0; font-weight: 700; }
 .vc-code { font-family: "Courier New", ui-monospace, monospace; font-size: 15pt; font-weight: 700; letter-spacing: .12em; text-align: center; }
 .vc-steps { list-style: none; margin: 0; padding: 0; font-size: 6.5pt; line-height: 1.25; }
 .vc-help { font-size: 6.5pt; font-weight: 700; }
@@ -95,7 +97,7 @@ function PrintVouchersPage() {
         <p className="mt-1 text-sm text-[var(--fg-muted)]">
           {loading ? "Loading vouchers…" : cards.length ? `${cards.length} card${cards.length === 1 ? "" : "s"} on ${pages.length} page${pages.length === 1 ? "" : "s"}${batch ? ` · ${batch}` : ""}` : ""}
         </p>
-        {skipped > 0 && <p className="mt-1 text-sm text-amber-700">{skipped} voucher{skipped === 1 ? "" : "s"} skipped because {skipped === 1 ? "it was" : "they were"} used or archived.</p>}
+        {skipped > 0 && <p className="mt-1 text-sm text-amber-700">{skipped} voucher{skipped === 1 ? "" : "s"} skipped because {skipped === 1 ? "it was" : "they were"} used, sold or archived.</p>}
       </div>
       <div className="flex flex-wrap items-end gap-3">
         {ssids.length > 1 && <div>
@@ -112,7 +114,7 @@ function PrintVouchersPage() {
     {error && <ErrorNotice text={error} />}
     {!loading && !error && !cards.length && <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center print:hidden">
       <p className="font-semibold text-[var(--fg)]">Nothing to print</p>
-      <p className="mt-1 text-sm text-[var(--fg-muted)]">These vouchers have been used, archived or no longer exist. Generate a new batch to print fresh cards.</p>
+      <p className="mt-1 text-sm text-[var(--fg-muted)]">These vouchers have been used, sold, archived or no longer exist. Generate a new batch to print fresh cards.</p>
     </div>}
 
     <div className="overflow-x-auto print:overflow-visible">

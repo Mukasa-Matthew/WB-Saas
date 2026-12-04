@@ -23,7 +23,9 @@ Matthew chose A to keep it small. B can be built on top later.
 
 - Owner picks a batch (or ticks vouchers) on **Vouchers** and taps **Print cards**.
 - A print page lays out cards on A4; owner prints or saves as PDF (browser print dialog).
-- Only **unused, non-archived** vouchers are printed.
+- Only vouchers still **in stock** are printed: status `unused`, not archived, sale type `INVENTORY` or
+  `GIVEAWAY`, and not assigned to a customer. (A sold voucher stays `unused` until first login, so
+  status alone would let paid codes print again — found in final review.)
 
 ## Card (approved layout)
 
