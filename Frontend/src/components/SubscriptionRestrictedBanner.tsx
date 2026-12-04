@@ -28,7 +28,7 @@ export default function SubscriptionRestrictedBanner() {
   }
 
   return (
-    <div role="alert" className="sticky top-0 z-50 mb-6 flex items-center justify-between gap-4 rounded-lg bg-red-600 px-4 py-2.5 text-white shadow-md">
+    <div role="alert" className="print:hidden sticky top-0 z-50 mb-6 flex items-center justify-between gap-4 rounded-lg bg-red-600 px-4 py-2.5 text-white shadow-md">
       <div className="flex items-center gap-2.5 text-xs font-semibold">
         <WarningCircle size={18} className="shrink-0 text-white" />
         <span>
