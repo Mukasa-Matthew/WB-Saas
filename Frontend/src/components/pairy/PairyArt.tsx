@@ -1,5 +1,8 @@
 import React, { useId } from "react";
-import styles from "./pairy.module.css";
+import "./pairy.css";
+
+/** Plain global class names (the app's CSS pipeline treats every .css file as global, so no CSS modules). */
+const styles = { wave: "pairy-wave", float: "pairy-float", blink: "pairy-blink", glow: "pairy-glow", pop: "pairy-pop", panelIn: "pairy-panelIn", panelOut: "pairy-panelOut" } as const;
 
 /** Gradient ids must be unique per drawing (several Pairys share a page) and valid inside url(#…). */
 function useIds() {

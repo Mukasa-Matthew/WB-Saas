@@ -1,0 +1,21 @@
+/* Pairy's little life: a wave every few seconds, a slow float, blinking eyes, a glowing antenna. */
+@keyframes pairy-wave { 0%, 55%, 100% { transform: rotate(0deg) } 8%, 24% { transform: rotate(-22deg) } 16%, 32% { transform: rotate(8deg) } }
+@keyframes pairy-float { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-5px) } }
+@keyframes pairy-blink { 0%, 93%, 100% { transform: scaleY(1) } 96% { transform: scaleY(.08) } }
+@keyframes pairy-glow { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
+/* The chat grows out of Pairy in the bottom-right corner and shrinks back into it. */
+@keyframes pairy-panelIn { from { opacity: 0; transform: translateY(18px) scale(.9) } to { opacity: 1; transform: none } }
+@keyframes pairy-panelOut { from { opacity: 1; transform: none } to { opacity: 0; transform: translateY(14px) scale(.92) } }
+.pairy-panelIn { transform-origin: bottom right; animation: pairy-panelIn .28s cubic-bezier(.2, .9, .25, 1.15) both; }
+.pairy-panelOut { transform-origin: bottom right; animation: pairy-panelOut .2s ease-in both; pointer-events: none; }
+@keyframes pairy-pop { from { opacity: 0; transform: translateY(8px) scale(.97) } to { opacity: 1; transform: none } }
+
+.pairy-wave { transform-box: fill-box; transform-origin: 12% 92%; animation: pairy-wave 3.2s ease-in-out infinite; }
+.pairy-float { animation: pairy-float 4s ease-in-out infinite; }
+.pairy-blink { transform-box: fill-box; transform-origin: center; animation: pairy-blink 5s infinite; }
+.pairy-glow { animation: pairy-glow 2.4s ease-in-out infinite; }
+.pairy-pop { animation: pairy-pop .3s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pairy-wave, .pairy-float, .pairy-blink, .pairy-glow, .pairy-pop, .pairy-panelIn, .pairy-panelOut { animation: none !important; }
+}
