@@ -41,7 +41,6 @@ export default function PrintVouchersRoute() {
 
 function PrintVouchersPage() {
   const params = useSearchParams();
-  const batch = params.get("batch");
   const fromSelection = params.get("selection") === "1";
   const [vouchers, setVouchers] = useState<PrintableVoucher[] | null>(null);
   const [settings, setSettings] = useState<Settings>({});
@@ -77,13 +76,12 @@ function PrintVouchersPage() {
   const { cards, skipped } = useMemo(() => {
     if (!vouchers) return { cards: [], skipped: 0 };
     let picked: PrintableVoucher[] = [];
-    if (batch) picked = vouchers.filter((v) => v.batchReference === batch);
-    else if (fromSelection) {
+    if (fromSelection) {
       const byCode = new Map(vouchers.map((v) => [v.code, v]));
       picked = readPrintSelection().map((code) => byCode.get(code)).filter((v): v is PrintableVoucher => !!v);
     }
     return buildCards(picked);
-  }, [vouchers, batch, fromSelection]);
+  }, [vouchers, fromSelection]);
 
   const pages = sheets(cards);
   const loading = vouchers === null && !error;
@@ -95,7 +93,7 @@ function PrintVouchersPage() {
         <Link href="/dashboard/vouchers" className="text-xs font-semibold text-[var(--fg-muted)] hover:underline">← Vouchers</Link>
         <h1 className="mt-1 text-xl font-semibold text-[var(--fg)]">Print voucher cards</h1>
         <p className="mt-1 text-sm text-[var(--fg-muted)]">
-          {loading ? "Loading vouchers…" : cards.length ? `${cards.length} card${cards.length === 1 ? "" : "s"} on ${pages.length} page${pages.length === 1 ? "" : "s"}${batch ? ` · ${batch}` : ""}` : ""}
+          {loading ? "Loading vouchers…" : cards.length ? `${cards.length} card${cards.length === 1 ? "" : "s"} on ${pages.length} page${pages.length === 1 ? "" : "s"}` : ""}
         </p>
         {skipped > 0 && <p className="mt-1 text-sm text-amber-700">{skipped} voucher{skipped === 1 ? "" : "s"} skipped because {skipped === 1 ? "it was" : "they were"} used, sold or archived.</p>}
       </div>
@@ -114,7 +112,7 @@ function PrintVouchersPage() {
     {error && <ErrorNotice text={error} />}
     {!loading && !error && !cards.length && <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center print:hidden">
       <p className="font-semibold text-[var(--fg)]">Nothing to print</p>
-      <p className="mt-1 text-sm text-[var(--fg-muted)]">These vouchers have been used, sold, archived or no longer exist. Generate a new batch to print fresh cards.</p>
+      <p className="mt-1 text-sm text-[var(--fg-muted)]">Go back to Vouchers and choose Print cards. Vouchers that were used, sold or archived are never printed.</p>
     </div>}
 
     <div className="overflow-x-auto print:overflow-visible">

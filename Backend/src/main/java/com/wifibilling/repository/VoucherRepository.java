@@ -11,6 +11,16 @@ import java.util.Optional;
 @Repository
 public interface VoucherRepository extends JpaRepository<Voucher, Long> {
 
+    /** In-stock, never-printed codes of one plan, oldest first: what a new print run takes. */
+    @org.springframework.data.jpa.repository.Query("select v from Voucher v where v.tenant.id = :tenantId and v.packagePlan.id = :packageId "
+            + "and v.status = 'unused' and (v.archived is null or v.archived = false) and (v.saleType is null or v.saleType = 'INVENTORY') "
+            + "and v.customer is null and v.printedAt is null order by v.createdAt asc, v.id asc")
+    List<Voucher> findUnprintedStock(@org.springframework.data.repository.query.Param("tenantId") Long tenantId,
+                                     @org.springframework.data.repository.query.Param("packageId") Long packageId,
+                                     org.springframework.data.domain.Pageable page);
+
+    List<Voucher> findAllByTenantIdAndCodeIn(Long tenantId, java.util.Collection<String> codes);
+
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("select v from Voucher v where v.code = :code and v.tenant.id = :tenantId")
     Optional<Voucher> lockForSale(@org.springframework.data.repository.query.Param("code") String code,

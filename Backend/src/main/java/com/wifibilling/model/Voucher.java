@@ -72,6 +72,10 @@ public class Voucher {
     @Column(name = "school_hold")
     private Boolean schoolHold;
 
+    /** First time this code was printed on a physical card; printed codes are never picked for a new print run. */
+    @Column(name = "printed_at")
+    private OffsetDateTime printedAt;
+
     @Column(name = "created_at")
     @Builder.Default
     private OffsetDateTime createdAt = OffsetDateTime.now();
