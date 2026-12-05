@@ -200,6 +200,14 @@ class RouterScriptGeneratorTest {
         String socialBlocks = generator.schoolFilterRules(false, "", "BLOCK_LIST", "@tiktok, @snapchat", "https://app.qticket.dev");
         assertTrue(socialBlocks.contains("wb-site-snapchat.com"));
         assertTrue(socialBlocks.contains("wb-site-tiktok.com"));
+        // One tap blocks the movie and streaming services staff were watching
+        String movieBlocks = generator.schoolFilterRules(false, "", "BLOCK_LIST", "@movies", "https://app.qticket.dev");
+        for (String site : new String[]{"netflix.com", "nflxvideo.net", "showmax.com", "primevideo.com", "aiv-cdn.net",
+                "disneyplus.com", "dssott.com", "dstv.com", "startimestv.com"}) {
+            assertTrue(movieBlocks.contains("wb-site-" + site), "@movies blocks " + site);
+        }
+        assertFalse(movieBlocks.contains("wb-site-amazon.com"), "shopping on Amazon is not blocked");
+        assertFalse(movieBlocks.contains("wb-site-apple.com"), "Apple services are not blocked");
         assertFalse(socialBlocks.contains("staff drop other"));
         assertTrue(blockRules.contains("src-address-list=\"wb-staff-free\" protocol=tcp dst-port=443 tls-host=\"*tiktok.com\" action=drop"));
         assertTrue(blockRules.contains("src-address-list=\"wb-staff-free\" dst-address-list=\"wb-site-googlevideo.com\" action=drop"), "typing youtube.com also blocks its videos");

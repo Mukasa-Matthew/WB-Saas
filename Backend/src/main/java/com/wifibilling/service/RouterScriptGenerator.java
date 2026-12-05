@@ -186,6 +186,10 @@ public class RouterScriptGenerator {
             java.util.Map.entry("@instagram", List.of("instagram.com", "cdninstagram.com")),
             java.util.Map.entry("@twitter", List.of("x.com", "twitter.com", "twimg.com", "t.co")),
             java.util.Map.entry("@netflix", List.of("netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net")),
+            // Movies & streaming services available in Uganda (only their own domains: Amazon shopping and Apple stay open).
+            java.util.Map.entry("@movies", List.of("netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net",
+                    "showmax.com", "primevideo.com", "aiv-cdn.net", "aiv-delivery.net", "pv-cdn.net", "amazonvideo.com",
+                    "disneyplus.com", "disney-plus.net", "dssott.com", "bamgrid.com", "dstv.com", "startimestv.com")),
             java.util.Map.entry("@wikipedia", List.of("wikipedia.org", "wikimedia.org", "wikidata.org")),
             java.util.Map.entry("@scholar", List.of("scholar.google.com", "books.google.com")),
             java.util.Map.entry("@khanacademy", List.of("khanacademy.org", "kastatic.org", "kasandbox.org"))
