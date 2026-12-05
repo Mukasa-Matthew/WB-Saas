@@ -146,6 +146,7 @@ const STAFF_APP_PRESETS = [
   { token: "@instagram", label: "Instagram" },
   { token: "@twitter", label: "X / Twitter" },
   { token: "@netflix", label: "Netflix" },
+  { token: "@movies", label: "Movies & streaming" },
 ];
 
 function parseSiteTokens(raw: string): string[] {
